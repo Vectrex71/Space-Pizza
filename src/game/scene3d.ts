@@ -1,0 +1,2565 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CockpitDashDisplay } from './cockpitDisplay';
+import { getPlatformHouseTransform } from './levelData';
+import { createSharedMaterials, PALETTE, type SharedMaterials } from './palette';
+import {
+  createLandingReticleTexture,
+  createPadDeckTexture,
+  createPizzaSignTexture,
+} from './textures';
+import type {
+  CameraMode,
+  ObstacleState,
+  PlatformDef,
+  TrafficVehicleState,
+  WorldState,
+} from './types';
+
+interface PlatformVisual {
+  def: PlatformDef;
+  group: THREE.Group;
+  beaconMesh: THREE.Mesh;
+  beaconMat: THREE.MeshBasicMaterial;
+  rimLights: THREE.MeshStandardMaterial;
+  customerGroup: THREE.Group;
+  customerArm: THREE.Object3D;
+  dishSpinner?: THREE.Object3D;
+  fuelGaugeMat?: THREE.MeshStandardMaterial;
+}
+
+interface ObstacleVisual {
+  id: string;
+  group: THREE.Group;
+  spinner?: THREE.Object3D;
+}
+
+interface MeteorVisual {
+  id: string;
+  group: THREE.Group;
+}
+
+interface WindStreak {
+  x: number;
+  y: number;
+  z: number;
+  speed: number;
+  len: number;
+}
+
+interface ExhaustParticle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  scale: number;
+}
+
+// Reusable math objects at module scope (zero GC in render loop)
+const _vecB = new THREE.Vector3();
+const _vecC = new THREE.Vector3();
+const _localEye = new THREE.Vector3();
+const _localLook = new THREE.Vector3();
+const _worldUp = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+const _tmpColor = new THREE.Color();
+
+export function detectSoftwareWebGL(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class SpacePizzaScene3D {
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly isSoftwareGl: boolean;
+
+  private readonly mats: SharedMaterials;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly keyLight: THREE.DirectionalLight;
+  private readonly fog: THREE.FogExp2;
+  private skyUniforms!: {
+    uZenith: { value: THREE.Color };
+    uHorizon: { value: THREE.Color };
+    uAbyss: { value: THREE.Color };
+    uNebula: { value: THREE.Color };
+  };
+
+  private readonly shipGroup: THREE.Group;
+  private readonly exteriorShipGroup: THREE.Group;
+  private readonly cockpitGroup: THREE.Group;
+  private readonly cockpitDisplay: CockpitDashDisplay;
+  private readonly cockpitStick: THREE.Group;
+  private readonly cockpitThrottle: THREE.Group;
+  private readonly cockpitThrustBar: THREE.Mesh;
+  private readonly cockpitSpeedMat: THREE.MeshStandardMaterial;
+  private readonly cockpitPizzaCharm: THREE.Group;
+  private readonly cockpitFrontLegs: THREE.Group[] = [];
+  private readonly landingStruts: THREE.Group[] = [];
+  private readonly mainFlame: THREE.Mesh;
+  private readonly rearFlames: THREE.Mesh[] = [];
+  private readonly retroFlames: THREE.Mesh[] = [];
+  private readonly shipThrusterLight: THREE.PointLight;
+  private readonly shipHeadlight: THREE.SpotLight;
+  private readonly guideLine: THREE.Line;
+  private readonly guideRing: THREE.Mesh;
+  private readonly guideRingMat: THREE.MeshBasicMaterial;
+  private readonly hotBoxGlowMat: THREE.MeshStandardMaterial;
+
+  private readonly platformVisuals: Map<number, PlatformVisual> = new Map();
+  private readonly obstacleVisuals: Map<string, ObstacleVisual> = new Map();
+  private readonly meteorVisuals: Map<string, MeteorVisual> = new Map();
+  private readonly trafficVisuals: Map<string, THREE.Group> = new Map();
+  private readonly policeVisual: {
+    group: THREE.Group;
+    blueMat: THREE.MeshStandardMaterial;
+    redMat: THREE.MeshStandardMaterial;
+    sirenLight: THREE.PointLight;
+    boostFlames: THREE.Mesh[];
+  };
+
+  // Instanced faceted exhaust particles
+  private readonly exhaustMesh: THREE.InstancedMesh;
+  private readonly exhaustParticles: ExhaustParticle[] = [];
+  private readonly maxParticles = 72;
+
+  // Instanced solar wind streaks (Shift 3+)
+  private readonly windMesh: THREE.InstancedMesh;
+  private readonly windStreaks: WindStreak[] = [];
+  private readonly maxWindStreaks = 32;
+
+  // Reusable 3D crash explosion debris + tumbling pizza boxes (zero per-frame allocations)
+  private readonly wreckGroup: THREE.Group;
+  private readonly wreckPieces: Array<{
+    mesh: THREE.Object3D;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+  }> = [];
+  private readonly wreckFlashMesh: THREE.Mesh;
+  private readonly wreckFlashMat: THREE.MeshBasicMaterial;
+  private readonly wreckLight: THREE.PointLight;
+  private wreckActive = false;
+  private wreckElapsed = 0;
+
+  // Camera smooth state
+  private camPos = new THREE.Vector3(0, 12, 44);
+  private camLook = new THREE.Vector3(0, 6, 28);
+  private headSwayX = 0;
+  private headSwayY = 0;
+  private headSwayZ = 0;
+  private cockpitPitchDip = 0;
+  private charmSwingX = 0;
+  private charmSwingZ = 0;
+  private disposables: Array<{ dispose: () => void }> = [];
+
+  constructor(container: HTMLElement, world: WorldState) {
+    this.isSoftwareGl = detectSoftwareWebGL();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const width = Math.max(container.clientWidth, 320);
+    const height = Math.max(container.clientHeight, 240);
+    this.renderer.setSize(width, height);
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(PALETTE.fogColor);
+    this.fog = new THREE.FogExp2(PALETTE.fogColor, 0.0046);
+    this.scene.fog = this.fog;
+
+    this.camera = new THREE.PerspectiveCamera(56, width / height, 0.08, 420);
+    this.camera.position.copy(this.camPos);
+
+    // Mandatory studio environment reflection (RoomEnvironment)
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.06).texture;
+    this.scene.environment = envTex;
+    this.scene.environmentIntensity = 0.65;
+    this.disposables.push(envTex);
+    pmremGenerator.dispose();
+
+    // Shared faceted low-poly PBR material library (single cohesive style)
+    this.mats = createSharedMaterials();
+
+    // Harmonized warm-sun / cool-nebula 3-point lighting rig (dynamically lerped per 5-pizza shift)
+    this.hemiLight = new THREE.HemisphereLight(0x8bb6f2, 0x261c36, 0.92);
+    this.scene.add(this.hemiLight);
+
+    this.keyLight = new THREE.DirectionalLight(0xffe9c7, 1.75);
+    this.keyLight.position.set(42, 68, 38);
+    this.keyLight.castShadow = !this.isSoftwareGl;
+    this.keyLight.shadow.mapSize.width = 1024;
+    this.keyLight.shadow.mapSize.height = 1024;
+    this.keyLight.shadow.camera.near = 10;
+    this.keyLight.shadow.camera.far = 170;
+    const d = 62;
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.025;
+    this.scene.add(this.keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x63c5ff, 0.85);
+    rimLight.position.set(-48, 26, -50);
+    this.scene.add(rimLight);
+
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const pizzaSignTex = createPizzaSignTexture(maxAniso);
+    this.disposables.push(pizzaSignTex);
+
+    // Build cohesive atmospheric sky-dome, faceted ringed planet, and modular orbital ring
+    this.buildSpaceEnvironment();
+
+    // Build all modular octagonal landing platforms & Ceramic-Slate outpost houses
+    for (const pad of world.platforms) {
+      const vis = this.buildPlatform(pad, maxAniso, pizzaSignTex);
+      this.platformVisuals.set(pad.id, vis);
+      this.scene.add(vis.group);
+    }
+
+    // Build unified faceted obstacles (drones & mineral asteroids)
+    for (const obs of world.obstacles) {
+      const vis = this.buildObstacle(obs);
+      this.obstacleVisuals.set(obs.id, vis);
+      this.scene.add(vis.group);
+    }
+
+    // Build pool of 4 glowing faceted meteors (active in Night Shift / Shift 4+)
+    for (const m of world.meteors) {
+      const vis = this.buildMeteor(m.id, m.radius);
+      this.meteorVisuals.set(m.id, vis);
+      this.scene.add(vis.group);
+    }
+
+    // Build Fifth-Element style flying orbital traffic hover-cars
+    for (const car of world.traffic) {
+      const carGroup = this.buildTrafficVehicle(car);
+      this.trafficVisuals.set(car.id, carGroup);
+      this.scene.add(carGroup);
+    }
+
+    // Build Space-Polizei Interceptor Cruiser (patrols & chases after traffic bumps!)
+    this.policeVisual = this.buildPoliceCruiser();
+    this.scene.add(this.policeVisual.group);
+
+    // Build unified faceted Space Pizza Courier Ship + First-Person Cockpit Interior
+    const shipParts = this.buildShip(pizzaSignTex);
+    this.shipGroup = shipParts.group;
+    this.exteriorShipGroup = shipParts.exteriorGroup;
+    this.landingStruts = shipParts.struts;
+    this.mainFlame = shipParts.mainFlame;
+    this.rearFlames = shipParts.rearFlames;
+    this.retroFlames = shipParts.retroFlames;
+    this.shipThrusterLight = shipParts.thrusterLight;
+    this.shipHeadlight = shipParts.headlight;
+    this.hotBoxGlowMat = shipParts.hotBoxGlowMat;
+
+    this.cockpitDisplay = new CockpitDashDisplay(maxAniso);
+    this.disposables.push(this.cockpitDisplay);
+    const cockpitParts = this.buildCockpit(this.cockpitDisplay.texture);
+    this.cockpitGroup = cockpitParts.group;
+    this.cockpitStick = cockpitParts.stick;
+    this.cockpitThrottle = cockpitParts.throttle;
+    this.cockpitThrustBar = cockpitParts.thrustBar;
+    this.cockpitSpeedMat = cockpitParts.speedMat;
+    this.cockpitPizzaCharm = cockpitParts.pizzaCharm;
+    this.cockpitFrontLegs = cockpitParts.frontLegs;
+    this.cockpitGroup.visible = false;
+    this.shipGroup.add(this.cockpitGroup);
+
+    this.scene.add(this.shipGroup);
+
+    // Build vertical downward landing guide laser + octagonal alignment reticle
+    const lineGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, -10, 0),
+    ]);
+    const lineMat = new THREE.LineBasicMaterial({
+      color: PALETTE.mintTeal,
+      transparent: true,
+      opacity: 0.55,
+    });
+    this.guideLine = new THREE.Line(lineGeo, lineMat);
+    this.scene.add(this.guideLine);
+    this.disposables.push(lineGeo, lineMat);
+
+    const reticleTex = createLandingReticleTexture();
+    const ringGeo = new THREE.PlaneGeometry(3.6, 3.6);
+    this.guideRingMat = new THREE.MeshBasicMaterial({
+      map: reticleTex,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.guideRing = new THREE.Mesh(ringGeo, this.guideRingMat);
+    this.guideRing.rotation.x = -Math.PI / 2;
+    this.scene.add(this.guideRing);
+    this.disposables.push(reticleTex, ringGeo, this.guideRingMat);
+
+    // Build instanced faceted diamond exhaust particle pool
+    const partGeo = new THREE.OctahedronGeometry(0.24, 0);
+    const partMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.warmWindow,
+      transparent: true,
+      opacity: 0.82,
+    });
+    this.exhaustMesh = new THREE.InstancedMesh(partGeo, partMat, this.maxParticles);
+    this.exhaustMesh.frustumCulled = false;
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.exhaustParticles.push({
+        x: 0,
+        y: -999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 0.5,
+        scale: 0.001,
+      });
+      _dummy.position.set(0, -999, 0);
+      _dummy.scale.setScalar(0.001);
+      _dummy.updateMatrix();
+      this.exhaustMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.exhaustMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.exhaustMesh);
+    this.disposables.push(partGeo, partMat);
+
+    // Build instanced solar wind gust streaks (Shift 3+)
+    const windGeo = new THREE.BoxGeometry(3.2, 0.06, 0.06);
+    const windMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.warmWindow,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.windMesh = new THREE.InstancedMesh(windGeo, windMat, this.maxWindStreaks);
+    this.windMesh.frustumCulled = false;
+    this.windMesh.visible = false;
+    for (let i = 0; i < this.maxWindStreaks; i++) {
+      this.windStreaks.push({
+        x: (Math.random() - 0.5) * 64,
+        y: 2 + Math.random() * 34,
+        z: (Math.random() - 0.5) * 64,
+        speed: 22 + Math.random() * 14,
+        len: 0.7 + Math.random() * 0.9,
+      });
+      _dummy.position.set(0, -999, 0);
+      _dummy.scale.setScalar(0.001);
+      _dummy.updateMatrix();
+      this.windMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.windMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.windMesh);
+    this.disposables.push(windGeo, windMat);
+
+    // Build reusable 3D explosion wreckage + flying pizza boxes (Punkt 4)
+    const wreck = this.buildWreckagePool();
+    this.wreckGroup = wreck.group;
+    this.wreckPieces = wreck.pieces;
+    this.wreckFlashMesh = wreck.flashMesh;
+    this.wreckFlashMat = wreck.flashMat;
+    this.wreckLight = wreck.light;
+    this.wreckGroup.visible = false;
+    this.scene.add(this.wreckGroup);
+
+    // Pre-warm shaders on GPU
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+  }
+
+  private buildWreckagePool() {
+    const group = new THREE.Group();
+    const { saffron, terracotta, ceramic, graphite, copper, alloy } = this.mats;
+
+    const pieces: Array<{
+      mesh: THREE.Object3D;
+      vx: number;
+      vy: number;
+      vz: number;
+      rx: number;
+      ry: number;
+      rz: number;
+    }> = [];
+
+    // 14 faceted low-poly ship wreckage chunks (hull plates, nacelle tubes, hot-box panels, nozzle shards)
+    const shardBoxGeo = new THREE.BoxGeometry(0.68, 0.24, 0.54);
+    const shardStripGeo = new THREE.BoxGeometry(0.92, 0.14, 0.28);
+    const shardPodGeo = new THREE.CylinderGeometry(0.22, 0.28, 0.84, 6);
+    const shardConeGeo = new THREE.TetrahedronGeometry(0.46, 0);
+    const shardMats = [saffron, terracotta, ceramic, graphite, copper, alloy];
+    const shardGeos = [shardBoxGeo, shardStripGeo, shardPodGeo, shardConeGeo];
+
+    for (let i = 0; i < 14; i++) {
+      const geo = shardGeos[i % shardGeos.length];
+      const mat = shardMats[i % shardMats.length];
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.scale.setScalar(0.75 + (i % 3) * 0.28);
+      group.add(mesh);
+      pieces.push({ mesh, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0 });
+    }
+
+    // 6 tumbling low-poly Space Pizza Boxes bursting out of the cargo bay!
+    const pizzaBoxGeo = new THREE.BoxGeometry(0.66, 0.11, 0.66);
+    const pizzaLidStripeGeo = new THREE.BoxGeometry(0.44, 0.025, 0.16);
+    for (let i = 0; i < 6; i++) {
+      const boxGroup = new THREE.Group();
+      const box = new THREE.Mesh(pizzaBoxGeo, ceramic);
+      boxGroup.add(box);
+      const stripe = new THREE.Mesh(pizzaLidStripeGeo, terracotta);
+      stripe.position.y = 0.068;
+      boxGroup.add(stripe);
+      group.add(boxGroup);
+      pieces.push({ mesh: boxGroup, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0 });
+    }
+
+    // Faceted expanding/fading blast core flash + blast PointLight
+    const flashGeo = new THREE.IcosahedronGeometry(1.15, 0);
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.warmWindow,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    const flashMesh = new THREE.Mesh(flashGeo, flashMat);
+    group.add(flashMesh);
+
+    const light = new THREE.PointLight(PALETTE.ovenAmber, 0, 26, 1.5);
+    group.add(light);
+
+    this.disposables.push(
+      shardBoxGeo,
+      shardStripGeo,
+      shardPodGeo,
+      shardConeGeo,
+      pizzaBoxGeo,
+      pizzaLidStripeGeo,
+      flashGeo,
+      flashMat
+    );
+
+    return { group, pieces, flashMesh, flashMat, light };
+  }
+
+  public triggerExplosion(x: number, y: number, z: number): void {
+    this.wreckActive = true;
+    this.wreckElapsed = 0;
+    this.wreckGroup.visible = true;
+
+    this.wreckFlashMesh.position.set(x, y, z);
+    this.wreckFlashMesh.scale.setScalar(0.8);
+    this.wreckFlashMesh.visible = true;
+    this.wreckFlashMat.opacity = 0.95;
+    this.wreckLight.position.set(x, y, z);
+    this.wreckLight.intensity = 14;
+
+    const count = this.wreckPieces.length;
+    for (let i = 0; i < count; i++) {
+      const p = this.wreckPieces[i];
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const elev = -0.25 + Math.random() * 1.15;
+      const spd = 4.6 + Math.random() * 6.8;
+      p.mesh.position.set(
+        x + (Math.random() - 0.5) * 0.55,
+        y + (Math.random() - 0.5) * 0.45,
+        z + (Math.random() - 0.5) * 0.55
+      );
+      p.mesh.rotation.set(
+        Math.random() * Math.PI * 2,
+        Math.random() * Math.PI * 2,
+        Math.random() * Math.PI * 2
+      );
+      p.vx = Math.cos(angle) * spd;
+      p.vy = elev * spd + 1.8;
+      p.vz = Math.sin(angle) * spd;
+      p.rx = (Math.random() - 0.5) * 8.5;
+      p.ry = (Math.random() - 0.5) * 8.5;
+      p.rz = (Math.random() - 0.5) * 8.5;
+    }
+
+    // Burst of diamond plasma sparks
+    for (let i = 0; i < 28; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 4 + Math.random() * 9;
+      this.spawnExhaustParticle(
+        x,
+        y,
+        z,
+        Math.cos(a) * sp,
+        (Math.random() - 0.25) * sp,
+        Math.sin(a) * sp,
+        1.15 + Math.random() * 0.75
+      );
+    }
+  }
+
+  private buildTrafficVehicle(car: TrafficVehicleState): THREE.Group {
+    const group = new THREE.Group();
+    const { graphite, deepHull, ceramic, alloy, canopy, windowGlow, coralGlow, tealGlow } = this.mats;
+
+    const paintMat = new THREE.MeshStandardMaterial({
+      color: car.colorHex,
+      roughness: 0.44,
+      metalness: 0.26,
+      flatShading: true,
+    });
+    this.disposables.push(paintMat);
+
+    const isVan = car.style === 'van';
+    const isCoupe = car.style === 'coupe';
+    const isCab = car.style === 'cab';
+
+    // 1. Primary sculpted low-poly hover-car body (facing -Z)
+    const bodyLen = isVan ? 2.95 : isCoupe ? 2.65 : 2.55;
+    const bodyW = isVan ? 1.42 : 1.24;
+    const bodyH = isVan ? 0.74 : isCoupe ? 0.44 : 0.54;
+    const bodyGeo = new THREE.BoxGeometry(bodyW, bodyH, bodyLen);
+    const body = new THREE.Mesh(bodyGeo, paintMat);
+    group.add(body);
+
+    // Lower graphite hover skirt / bumper chassis
+    const skirtGeo = new THREE.BoxGeometry(bodyW + 0.14, 0.2, bodyLen + 0.12);
+    const skirt = new THREE.Mesh(skirtGeo, graphite);
+    skirt.position.y = -bodyH * 0.5 - 0.04;
+    group.add(skirt);
+
+    // 2. Faceted cabin greenhouse & roof detail
+    const cabLen = isVan ? 1.95 : isCoupe ? 1.15 : 1.35;
+    const cabH = isVan ? 0.44 : isCoupe ? 0.34 : 0.4;
+    const cabGeo = new THREE.BoxGeometry(bodyW * 0.82, cabH, cabLen);
+    const cab = new THREE.Mesh(cabGeo, canopy);
+    cab.position.set(0, bodyH * 0.5 + cabH * 0.45, isVan ? -0.15 : 0.08);
+    group.add(cab);
+
+    const roofGeo = new THREE.BoxGeometry(bodyW * 0.72, 0.09, cabLen * 0.88);
+    const roof = new THREE.Mesh(roofGeo, isVan ? ceramic : paintMat);
+    roof.position.set(0, bodyH * 0.5 + cabH + 0.02, isVan ? -0.15 : 0.08);
+    group.add(roof);
+
+    // Signature style accents (Fifth-Element checkered taxi sign / coupe fins / van cargo rack)
+    if (isCab) {
+      const taxiSignGeo = new THREE.BoxGeometry(0.46, 0.16, 0.16);
+      const taxiSign = new THREE.Mesh(taxiSignGeo, windowGlow);
+      taxiSign.position.set(0, bodyH * 0.5 + cabH + 0.15, 0.04);
+      group.add(taxiSign);
+
+      const stripeGeo = new THREE.BoxGeometry(bodyW + 0.04, 0.12, bodyLen * 0.88);
+      const stripe = new THREE.Mesh(stripeGeo, deepHull);
+      stripe.position.y = -0.02;
+      group.add(stripe);
+      this.disposables.push(taxiSignGeo, stripeGeo);
+    } else if (isCoupe) {
+      const finGeo = new THREE.BoxGeometry(0.1, 0.34, 0.72);
+      for (const side of [-1, 1]) {
+        const fin = new THREE.Mesh(finGeo, alloy);
+        fin.position.set(side * (bodyW * 0.48), bodyH * 0.45, bodyLen * 0.32);
+        group.add(fin);
+      }
+      this.disposables.push(finGeo);
+    } else if (isVan) {
+      const rackGeo = new THREE.BoxGeometry(bodyW * 0.6, 0.14, 0.9);
+      const rack = new THREE.Mesh(rackGeo, alloy);
+      rack.position.set(0, bodyH * 0.5 + cabH + 0.12, 0.35);
+      group.add(rack);
+      this.disposables.push(rackGeo);
+    }
+
+    // 3. Dual warm headlights (-Z) & iconic Fifth-Element full-width crimson tail-light bar (+Z)
+    const headGeo = new THREE.BoxGeometry(0.28, 0.14, 0.08);
+    for (const side of [-1, 1]) {
+      const lamp = new THREE.Mesh(headGeo, windowGlow);
+      lamp.position.set(side * (bodyW * 0.32), -0.02, -bodyLen * 0.5 - 0.03);
+      group.add(lamp);
+    }
+
+    const tailGeo = new THREE.BoxGeometry(bodyW * 0.86, 0.14, 0.08);
+    const tailBar = new THREE.Mesh(tailGeo, coralGlow);
+    tailBar.position.set(0, 0.02, bodyLen * 0.5 + 0.03);
+    group.add(tailBar);
+
+    // 4. Twin underside glowing anti-grav hover pads
+    const padGeo = new THREE.CylinderGeometry(0.26, 0.18, 0.14, 6);
+    for (const pz of [-bodyLen * 0.3, bodyLen * 0.3]) {
+      const hoverPad = new THREE.Mesh(padGeo, tealGlow);
+      hoverPad.position.set(0, -bodyH * 0.5 - 0.16, pz);
+      group.add(hoverPad);
+    }
+
+    this.disposables.push(bodyGeo, skirtGeo, cabGeo, roofGeo, headGeo, tailGeo, padGeo);
+    return group;
+  }
+
+  private buildPoliceCruiser() {
+    const group = new THREE.Group();
+    const { deepHull, ceramic, graphite, alloy, canopy, windowGlow, coralGlow } = this.mats;
+
+    // 1. Sleek authoritative Space-Polizei Interceptor hull (deep navy + ceramic white doors)
+    const bodyGeo = new THREE.BoxGeometry(1.42, 0.54, 2.95);
+    const body = new THREE.Mesh(bodyGeo, deepHull);
+    group.add(body);
+
+    const doorBandGeo = new THREE.BoxGeometry(1.48, 0.42, 1.24);
+    const doorBand = new THREE.Mesh(doorBandGeo, ceramic);
+    doorBand.position.set(0, 0.02, 0.05);
+    group.add(doorBand);
+
+    const noseGeo = new THREE.BoxGeometry(1.18, 0.34, 0.52);
+    const nose = new THREE.Mesh(noseGeo, graphite);
+    nose.position.set(0, -0.06, -1.62);
+    group.add(nose);
+
+    // Faceted windshield cabin
+    const cabGeo = new THREE.BoxGeometry(1.16, 0.44, 1.32);
+    const cab = new THREE.Mesh(cabGeo, canopy);
+    cab.position.set(0, 0.44, 0.08);
+    group.add(cab);
+
+    const roofGeo = new THREE.BoxGeometry(1.06, 0.09, 1.12);
+    const roof = new THREE.Mesh(roofGeo, ceramic);
+    roof.position.set(0, 0.68, 0.08);
+    group.add(roof);
+
+    // 2. Twin armored pursuit engine pods + glowing blue boost cones
+    const podGeo = new THREE.CylinderGeometry(0.22, 0.28, 1.55, 6);
+    podGeo.rotateX(Math.PI / 2);
+    const flameGeo = new THREE.ConeGeometry(0.2, 0.95, 5);
+    flameGeo.rotateX(Math.PI / 2);
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.skyHolo,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const boostFlames: THREE.Mesh[] = [];
+    for (const side of [-1, 1]) {
+      const pod = new THREE.Mesh(podGeo, graphite);
+      pod.position.set(side * 0.92, -0.04, 0.35);
+      group.add(pod);
+
+      const flame = new THREE.Mesh(flameGeo, flameMat);
+      flame.position.set(side * 0.92, -0.04, 1.55);
+      group.add(flame);
+      boostFlames.push(flame);
+    }
+
+    // 3. Flashing Red & Blue Roof Siren Lightbar + Real PointLight Strobe!
+    const barBaseGeo = new THREE.BoxGeometry(0.96, 0.08, 0.22);
+    const barBase = new THREE.Mesh(barBaseGeo, alloy);
+    barBase.position.set(0, 0.76, -0.06);
+    group.add(barBase);
+
+    const blueMat = new THREE.MeshStandardMaterial({
+      color: 0x3b82f6,
+      emissive: 0x2563eb,
+      emissiveIntensity: 1.8,
+      roughness: 0.25,
+      flatShading: true,
+    });
+    const redMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xdc2626,
+      emissiveIntensity: 0.2,
+      roughness: 0.25,
+      flatShading: true,
+    });
+    const lensGeo = new THREE.BoxGeometry(0.38, 0.14, 0.24);
+    const blueLens = new THREE.Mesh(lensGeo, blueMat);
+    blueLens.position.set(-0.24, 0.85, -0.06);
+    group.add(blueLens);
+
+    const redLens = new THREE.Mesh(lensGeo, redMat);
+    redLens.position.set(0.24, 0.85, -0.06);
+    group.add(redLens);
+
+    const sirenLight = new THREE.PointLight(0x3b82f6, 1.5, 22, 1.6);
+    sirenLight.position.set(0, 1.15, -0.06);
+    group.add(sirenLight);
+
+    // Headlights & crimson rear brake bar
+    const headGeo = new THREE.BoxGeometry(0.3, 0.14, 0.08);
+    for (const side of [-1, 1]) {
+      const lamp = new THREE.Mesh(headGeo, windowGlow);
+      lamp.position.set(side * 0.42, -0.02, -1.89);
+      group.add(lamp);
+    }
+    const tailGeo = new THREE.BoxGeometry(1.18, 0.14, 0.08);
+    const tailBar = new THREE.Mesh(tailGeo, coralGlow);
+    tailBar.position.set(0, 0.04, 1.5);
+    group.add(tailBar);
+
+    this.disposables.push(
+      bodyGeo,
+      doorBandGeo,
+      noseGeo,
+      cabGeo,
+      roofGeo,
+      podGeo,
+      flameGeo,
+      flameMat,
+      barBaseGeo,
+      blueMat,
+      redMat,
+      lensGeo,
+      headGeo,
+      tailGeo
+    );
+
+    return { group, blueMat, redMat, sirenLight, boostFlames };
+  }
+
+  private buildSpaceEnvironment(): void {
+    // 1. Atmospheric gradient sky-dome with warm cosmic twilight horizon (no flat black void)
+    const skyGeo = new THREE.SphereGeometry(280, 24, 16);
+    this.skyUniforms = {
+      uZenith: { value: new THREE.Color(PALETTE.spaceZenith) },
+      uHorizon: { value: new THREE.Color(PALETTE.spaceHorizon) },
+      uAbyss: { value: new THREE.Color(PALETTE.spaceAbyss) },
+      uNebula: { value: new THREE.Color(0x2d2444) },
+    };
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: this.skyUniforms,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vWorldDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vWorldDir;
+        uniform vec3 uZenith;
+        uniform vec3 uHorizon;
+        uniform vec3 uAbyss;
+        uniform vec3 uNebula;
+        void main() {
+          float h = vWorldDir.y;
+          vec3 col = h >= 0.0
+            ? mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.65))
+            : mix(uHorizon, uAbyss, pow(clamp(-h, 0.0, 1.0), 0.72));
+          float band = smoothstep(0.35, -0.05, abs(vWorldDir.y - 0.14 + vWorldDir.x * 0.22));
+          col = mix(col, uNebula, band * 0.34);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const skyDome = new THREE.Mesh(skyGeo, skyMat);
+    this.scene.add(skyDome);
+    this.disposables.push(skyGeo, skyMat);
+
+    // 2. Instanced faceted star clusters in harmonized warm-cream & cool-sky tones
+    const starCount = 320;
+    const starGeo = new THREE.OctahedronGeometry(0.34, 0);
+    const starMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+    const stars = new THREE.InstancedMesh(starGeo, starMat, starCount);
+    stars.frustumCulled = false;
+    const starPalette = [0xe8e0d2, 0xbbe0ff, 0xffd57e, 0xf2a93b];
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      const r = 135 + Math.random() * 110;
+      _dummy.position.set(
+        r * Math.sin(phi) * Math.cos(theta),
+        r * Math.cos(phi) + 18,
+        r * Math.sin(phi) * Math.sin(theta)
+      );
+      _dummy.scale.setScalar(0.45 + Math.random() * 1.15);
+      _dummy.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      _dummy.updateMatrix();
+      stars.setMatrixAt(i, _dummy.matrix);
+      _color.setHex(starPalette[i % starPalette.length]);
+      stars.setColorAt(i, _color);
+    }
+    stars.instanceMatrix.needsUpdate = true;
+    if (stars.instanceColor) stars.instanceColor.needsUpdate = true;
+    this.scene.add(stars);
+    this.disposables.push(starGeo, starMat);
+
+    // 3. Signature faceted ringed planet + companion moon in matching terracotta/saffron/ceramic palette
+    const planetGroup = new THREE.Group();
+    planetGroup.position.set(-84, 52, -138);
+
+    const planetGeo = new THREE.IcosahedronGeometry(25, 2);
+    const planetMat = new THREE.MeshStandardMaterial({
+      color: 0xc96248,
+      roughness: 0.78,
+      metalness: 0.08,
+      flatShading: true,
+    });
+    const planet = new THREE.Mesh(planetGeo, planetMat);
+    planetGroup.add(planet);
+
+    const innerRingGeo = new THREE.RingGeometry(31, 37, 24);
+    const innerRingMat = new THREE.MeshStandardMaterial({
+      color: PALETTE.ceramicCream,
+      roughness: 0.7,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.58,
+      flatShading: true,
+    });
+    const innerRing = new THREE.Mesh(innerRingGeo, innerRingMat);
+    innerRing.rotation.x = Math.PI * 0.42;
+    innerRing.rotation.y = 0.24;
+    planetGroup.add(innerRing);
+
+    const outerRingGeo = new THREE.RingGeometry(39, 46, 24);
+    const outerRingMat = new THREE.MeshStandardMaterial({
+      color: PALETTE.saffronGold,
+      roughness: 0.65,
+      metalness: 0.12,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.48,
+      flatShading: true,
+    });
+    const outerRing = new THREE.Mesh(outerRingGeo, outerRingMat);
+    outerRing.rotation.x = Math.PI * 0.42;
+    outerRing.rotation.y = 0.24;
+    planetGroup.add(outerRing);
+
+    const moonGeo = new THREE.IcosahedronGeometry(6.5, 1);
+    const moon = new THREE.Mesh(moonGeo, this.mats.warmStone);
+    moon.position.set(42, 16, 18);
+    planetGroup.add(moon);
+
+    this.scene.add(planetGroup);
+    this.disposables.push(planetGeo, planetMat, innerRingGeo, innerRingMat, outerRingGeo, outerRingMat, moonGeo);
+
+    // 4. Modular faceted orbital megastructure ring around the lower horizon
+    const stationRingGroup = new THREE.Group();
+    stationRingGroup.position.set(0, -18, -4);
+
+    const ringGeo = new THREE.TorusGeometry(96, 1.35, 6, 32);
+    const ringMesh = new THREE.Mesh(ringGeo, this.mats.graphite);
+    ringMesh.rotation.x = Math.PI * 0.5;
+    stationRingGroup.add(ringMesh);
+
+    // 16 instanced habitat ribs around the orbital ring for cohesive industrial scale
+    const ribGeo = new THREE.BoxGeometry(4.2, 3.2, 6.2);
+    const ribs = new THREE.InstancedMesh(ribGeo, this.mats.alloy, 16);
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      _dummy.position.set(Math.cos(a) * 96, 0, Math.sin(a) * 96);
+      _dummy.rotation.set(0, -a, 0);
+      _dummy.scale.setScalar(1);
+      _dummy.updateMatrix();
+      ribs.setMatrixAt(i, _dummy.matrix);
+    }
+    ribs.instanceMatrix.needsUpdate = true;
+    ribs.computeBoundingSphere();
+    stationRingGroup.add(ribs);
+
+    this.scene.add(stationRingGroup);
+    this.disposables.push(ringGeo, ribGeo);
+
+    // 5. Stylized subtle lower orbital altitude boundary ring (replaces stark wireframe GridHelper)
+    const boundaryGeo = new THREE.RingGeometry(56, 57.2, 8);
+    boundaryGeo.rotateX(-Math.PI / 2);
+    const boundaryMat = new THREE.MeshBasicMaterial({
+      color: 0x3b4d70,
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+    });
+    const boundaryRing = new THREE.Mesh(boundaryGeo, boundaryMat);
+    boundaryRing.position.y = -4;
+    this.scene.add(boundaryRing);
+
+    // Floating distant basalt border asteroid clusters framing the outer arena
+    const outerRockGeo = new THREE.DodecahedronGeometry(3.2, 0);
+    const outerRocks = new THREE.InstancedMesh(outerRockGeo, this.mats.basalt, 28);
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2 + 0.12;
+      const dist = 66 + (i % 3) * 14;
+      const y = -10 + Math.sin(i * 1.9) * 20;
+      _dummy.position.set(Math.cos(a) * dist, y, Math.sin(a) * dist);
+      _dummy.rotation.set(i * 0.7, i * 1.1, i * 0.4);
+      _dummy.scale.set(
+        0.75 + (i % 4) * 0.32,
+        0.65 + ((i + 1) % 3) * 0.3,
+        0.8 + ((i + 2) % 3) * 0.28
+      );
+      _dummy.updateMatrix();
+      outerRocks.setMatrixAt(i, _dummy.matrix);
+    }
+    outerRocks.instanceMatrix.needsUpdate = true;
+    outerRocks.computeBoundingSphere();
+    this.scene.add(outerRocks);
+    this.disposables.push(boundaryGeo, boundaryMat, outerRockGeo);
+  }
+
+  private buildShip(pizzaSignTex: THREE.CanvasTexture) {
+    const group = new THREE.Group();
+    const exteriorGroup = new THREE.Group();
+    group.add(exteriorGroup);
+    const { saffron, ceramic, terracotta, graphite, alloy, copper, canopy } = this.mats;
+
+    const hotBoxGlowMat = new THREE.MeshStandardMaterial({
+      color: PALETTE.ovenAmber,
+      emissive: 0xe86f24,
+      emissiveIntensity: 0.9,
+      roughness: 0.4,
+      flatShading: true,
+    });
+
+    // 1. Primary sculpted faceted retro-courier fuselage (chamfered octagon profile)
+    const hullShape = new THREE.Shape();
+    hullShape.moveTo(-0.92, -0.34);
+    hullShape.lineTo(0.92, -0.34);
+    hullShape.lineTo(1.16, 0.04);
+    hullShape.lineTo(0.76, 0.44);
+    hullShape.lineTo(-0.76, 0.44);
+    hullShape.lineTo(-1.16, 0.04);
+    hullShape.closePath();
+
+    const hullGeo = new THREE.ExtrudeGeometry(hullShape, {
+      depth: 2.32,
+      bevelEnabled: true,
+      bevelThickness: 0.18,
+      bevelSize: 0.14,
+      bevelSegments: 1,
+    });
+    hullGeo.center();
+    const hull = new THREE.Mesh(hullGeo, saffron);
+    hull.castShadow = !this.isSoftwareGl;
+    hull.receiveShadow = true;
+    exteriorGroup.add(hull);
+
+    // 2. Ceramic Cream upper deck fairing & Terracotta nose cowling
+    const deckFairingGeo = new THREE.BoxGeometry(1.42, 0.12, 2.05);
+    const deckFairing = new THREE.Mesh(deckFairingGeo, ceramic);
+    deckFairing.position.set(0, 0.56, 0.02);
+    exteriorGroup.add(deckFairing);
+
+    const noseGeo = new THREE.CylinderGeometry(0.46, 0.72, 0.65, 6);
+    noseGeo.rotateX(Math.PI / 2);
+    const nose = new THREE.Mesh(noseGeo, terracotta);
+    nose.scale.set(1.4, 0.56, 1);
+    nose.position.set(0, -0.04, -1.36);
+    nose.castShadow = !this.isSoftwareGl;
+    exteriorGroup.add(nose);
+
+    // 3. Panoramic crane-style wrap-around glass nose canopy + slim structural frame ribs
+    const canopyGeo = new THREE.IcosahedronGeometry(0.76, 1);
+    const canopyMesh = new THREE.Mesh(canopyGeo, canopy);
+    canopyMesh.scale.set(1.06, 0.72, 1.46);
+    canopyMesh.position.set(0, 0.44, -0.52);
+    exteriorGroup.add(canopyMesh);
+
+    const canopyFrameGeo = new THREE.BoxGeometry(0.08, 0.56, 1.05);
+    const canopyFrame = new THREE.Mesh(canopyFrameGeo, graphite);
+    canopyFrame.position.set(0, 0.72, -0.34);
+    canopyFrame.rotation.x = 0.28;
+    exteriorGroup.add(canopyFrame);
+
+    // 4. Illuminated retro taxi-style "PIZZA" roof sign on twin alloy struts
+    const signMat = new THREE.MeshStandardMaterial({
+      map: pizzaSignTex,
+      emissive: PALETTE.warmWindow,
+      emissiveMap: pizzaSignTex,
+      emissiveIntensity: 0.52,
+      roughness: 0.42,
+      flatShading: true,
+    });
+    const signGeo = new THREE.BoxGeometry(0.98, 0.34, 0.22);
+    const signMesh = new THREE.Mesh(signGeo, signMat);
+    signMesh.position.set(0, 1.14, 0.08);
+    exteriorGroup.add(signMesh);
+
+    const signStrutGeo = new THREE.BoxGeometry(0.08, 0.26, 0.12);
+    for (const sx of [-0.32, 0.32]) {
+      const strut = new THREE.Mesh(signStrutGeo, alloy);
+      strut.position.set(sx, 0.92, 0.08);
+      exteriorGroup.add(strut);
+    }
+
+    // 5. Rear insulated Terracotta Pizza Hot-Box with ceramic bumper ribs & glowing heat louver
+    const hotBoxGeo = new THREE.BoxGeometry(1.24, 0.58, 0.92);
+    const hotBox = new THREE.Mesh(hotBoxGeo, terracotta);
+    hotBox.position.set(0, 0.68, 0.88);
+    hotBox.castShadow = !this.isSoftwareGl;
+    exteriorGroup.add(hotBox);
+
+    const hotBoxLidGeo = new THREE.BoxGeometry(1.3, 0.1, 0.98);
+    const hotBoxLid = new THREE.Mesh(hotBoxLidGeo, ceramic);
+    hotBoxLid.position.set(0, 0.98, 0.88);
+    exteriorGroup.add(hotBoxLid);
+
+    const heatStripGeo = new THREE.BoxGeometry(1.04, 0.14, 0.96);
+    const heatStrip = new THREE.Mesh(heatStripGeo, hotBoxGlowMat);
+    heatStrip.position.set(0, 0.66, 0.88);
+    exteriorGroup.add(heatStrip);
+
+    // 6. Twin hexagonal thruster nacelles
+    const podGeo = new THREE.CylinderGeometry(0.3, 0.36, 1.56, 6);
+    podGeo.rotateX(Math.PI / 2);
+    const nozzleGeo = new THREE.CylinderGeometry(0.2, 0.3, 0.34, 6);
+    nozzleGeo.rotateX(Math.PI / 2);
+    const wingletGeo = new THREE.BoxGeometry(0.38, 0.1, 0.72);
+    const flameGeo = new THREE.ConeGeometry(0.22, 1.08, 5);
+    flameGeo.rotateX(Math.PI / 2);
+
+    const rearFlameMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.skyHolo,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const retroFlameMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.ovenAmber,
+      transparent: true,
+      opacity: 0.85,
+    });
+
+    const rearFlames: THREE.Mesh[] = [];
+    const retroFlames: THREE.Mesh[] = [];
+    for (const side of [-1, 1]) {
+      const pod = new THREE.Mesh(podGeo, graphite);
+      pod.position.set(side * 1.28, -0.04, 0.24);
+      exteriorGroup.add(pod);
+
+      const podBand = new THREE.Mesh(wingletGeo, ceramic);
+      podBand.position.set(side * 1.06, -0.04, 0.24);
+      exteriorGroup.add(podBand);
+
+      const collar = new THREE.Mesh(nozzleGeo, copper);
+      collar.position.set(side * 1.28, -0.04, 1.14);
+      exteriorGroup.add(collar);
+
+      const rearFlame = new THREE.Mesh(flameGeo, rearFlameMat);
+      rearFlame.position.set(side * 1.28, -0.04, 1.74);
+      rearFlame.visible = false;
+      exteriorGroup.add(rearFlame);
+      rearFlames.push(rearFlame);
+
+      const retroFlame = new THREE.Mesh(flameGeo, retroFlameMat);
+      retroFlame.rotation.y = Math.PI;
+      retroFlame.position.set(side * 1.28, -0.04, -0.96);
+      retroFlame.visible = false;
+      exteriorGroup.add(retroFlame);
+      retroFlames.push(retroFlame);
+    }
+
+    // 7. Forward twin faceted headlights + Night-Shift SpotLight beam (light stays active in cockpit!)
+    const headlightGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.12, 6);
+    headlightGeo.rotateX(Math.PI / 2);
+    for (const side of [-0.54, 0.54]) {
+      const lamp = new THREE.Mesh(headlightGeo, this.mats.windowGlow);
+      lamp.position.set(side, -0.06, -1.64);
+      exteriorGroup.add(lamp);
+    }
+
+    const headlight = new THREE.SpotLight(0xfff1d0, 0, 56, Math.PI * 0.25, 0.52, 1.2);
+    headlight.position.set(0, 0.08, -1.68);
+    headlight.castShadow = false;
+    const headlightTarget = new THREE.Object3D();
+    headlightTarget.position.set(0, -4.2, -20);
+    group.add(headlightTarget);
+    headlight.target = headlightTarget;
+    group.add(headlight);
+
+    // 8. Underside main anti-gravity faceted bell + low-poly plasma cone
+    const bellGeo = new THREE.CylinderGeometry(0.44, 0.64, 0.44, 8);
+    const bell = new THREE.Mesh(bellGeo, copper);
+    bell.position.set(0, -0.56, 0.08);
+    exteriorGroup.add(bell);
+
+    const mainFlameGeo = new THREE.ConeGeometry(0.52, 1.82, 6);
+    mainFlameGeo.rotateX(Math.PI);
+    const mainFlameMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.ovenAmber,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const mainFlame = new THREE.Mesh(mainFlameGeo, mainFlameMat);
+    mainFlame.position.set(0, -1.56, 0.08);
+    mainFlame.visible = false;
+    exteriorGroup.add(mainFlame);
+
+    // Thruster ground bounce light stays active in both Chase & Cockpit modes
+    const thrusterLight = new THREE.PointLight(PALETTE.ovenAmber, 0, 14, 1.8);
+    thrusterLight.position.set(0, -1.2, 0.08);
+    group.add(thrusterLight);
+
+    // 9. Four articulated faceted hexagonal landing struts
+    const struts: THREE.Group[] = [];
+    const strutGeo = new THREE.CylinderGeometry(0.07, 0.08, 0.78, 6);
+    const footGeo = new THREE.CylinderGeometry(0.24, 0.28, 0.12, 6);
+    const strutPositions: Array<[number, number, number]> = [
+      [-0.84, -0.4, -0.76],
+      [0.84, -0.4, -0.76],
+      [-0.84, -0.4, 0.8],
+      [0.84, -0.4, 0.8],
+    ];
+    for (const [sx, sy, sz] of strutPositions) {
+      const pivot = new THREE.Group();
+      pivot.position.set(sx, sy, sz);
+      const leg = new THREE.Mesh(strutGeo, alloy);
+      leg.position.set(Math.sign(sx) * 0.14, -0.32, 0);
+      leg.rotation.z = Math.sign(sx) * 0.34;
+      pivot.add(leg);
+
+      const foot = new THREE.Mesh(footGeo, graphite);
+      foot.position.set(Math.sign(sx) * 0.28, -0.64, 0);
+      pivot.add(foot);
+
+      exteriorGroup.add(pivot);
+      struts.push(pivot);
+    }
+
+    this.disposables.push(
+      hotBoxGlowMat,
+      hullGeo,
+      deckFairingGeo,
+      noseGeo,
+      canopyGeo,
+      canopyFrameGeo,
+      signMat,
+      signGeo,
+      signStrutGeo,
+      hotBoxGeo,
+      hotBoxLidGeo,
+      heatStripGeo,
+      podGeo,
+      nozzleGeo,
+      wingletGeo,
+      flameGeo,
+      rearFlameMat,
+      retroFlameMat,
+      headlightGeo,
+      bellGeo,
+      mainFlameGeo,
+      mainFlameMat,
+      strutGeo,
+      footGeo
+    );
+
+    return {
+      group,
+      exteriorGroup,
+      struts,
+      mainFlame,
+      rearFlames,
+      retroFlames,
+      thrusterLight,
+      headlight,
+      hotBoxGlowMat,
+    };
+  }
+
+  private buildCockpit(dashTexture: THREE.CanvasTexture) {
+    // Open panoramic Crane-Cab / Glass-Floor Gondola ("Kran-Kanzel") mounted at the forward glass nose!
+    // Zero center hood and zero center dashboard wall -> unobstructed forward & downward sightlines for landing.
+    const group = new THREE.Group();
+    group.position.set(0, 0.56, -0.58);
+    const { graphite, deepHull, ceramic, alloy, saffron, terracotta, ovenGlow } = this.mats;
+
+    // 1. Wide-Set Panoramic Crane-Cab Outer Structural Cage (keeps middle 85% + glass floor wide open)
+    const pillarGeo = new THREE.BoxGeometry(0.044, 1.44, 0.05);
+    for (const side of [-1, 1]) {
+      const pillar = new THREE.Mesh(pillarGeo, graphite);
+      pillar.position.set(side * 1.02, -0.06, -0.78);
+      pillar.rotation.z = side * 0.14;
+      pillar.rotation.x = -0.16;
+      group.add(pillar);
+    }
+
+    // Lower chin-glass angled corner ribs framing the glass floor window
+    const chinRibGeo = new THREE.BoxGeometry(0.04, 0.78, 0.044);
+    for (const side of [-1, 1]) {
+      const rib = new THREE.Mesh(chinRibGeo, graphite);
+      rib.position.set(side * 0.8, -0.88, -0.68);
+      rib.rotation.z = -side * 0.48;
+      rib.rotation.x = 0.44;
+      group.add(rib);
+    }
+
+    // High overhead crane visor brow + ceramic accent strip
+    const browGeo = new THREE.BoxGeometry(1.88, 0.052, 0.14);
+    const brow = new THREE.Mesh(browGeo, graphite);
+    brow.position.set(0, 0.66, -0.66);
+    group.add(brow);
+
+    const browTrimGeo = new THREE.BoxGeometry(1.66, 0.018, 0.04);
+    const browTrim = new THREE.Mesh(browTrimGeo, ceramic);
+    browTrim.position.set(0, 0.625, -0.6);
+    group.add(browTrim);
+
+    // Slim lower crane chin-sill rail far down at floor edge (industrial saffron bar + corner brackets)
+    const chinRailGeo = new THREE.BoxGeometry(1.16, 0.032, 0.042);
+    const chinRail = new THREE.Mesh(chinRailGeo, saffron);
+    chinRail.position.set(0, -1.12, -0.82);
+    group.add(chinRail);
+
+    // Subtle translucent glass-floor corner etchings so the floor window reads cleanly as glass
+    const glassTintMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.skyHolo,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+    });
+    const floorEtchGeo = new THREE.BoxGeometry(0.14, 0.008, 0.012);
+    for (const side of [-1, 1]) {
+      const etch = new THREE.Mesh(floorEtchGeo, glassTintMat);
+      etch.position.set(side * 0.34, -0.96, -0.86);
+      group.add(etch);
+    }
+
+    // Compact helicopter/crane foot pedals tucked wide at the lower glass-floor edges
+    const pedalGeo = new THREE.BoxGeometry(0.14, 0.035, 0.09);
+    const pedalStemGeo = new THREE.CylinderGeometry(0.014, 0.016, 0.18, 5);
+    for (const side of [-1, 1]) {
+      const pedal = new THREE.Mesh(pedalGeo, alloy);
+      pedal.position.set(side * 0.48, -0.96, -0.78);
+      pedal.rotation.x = 0.45;
+      group.add(pedal);
+
+      const stem = new THREE.Mesh(pedalStemGeo, graphite);
+      stem.position.set(side * 0.48, -1.04, -0.74);
+      group.add(stem);
+    }
+
+    // 2. Visible Articulated Front Landing Skids (peek into bottom-left & bottom-right floor view!)
+    const frontLegs: THREE.Group[] = [];
+    const legStrutGeo = new THREE.CylinderGeometry(0.045, 0.055, 0.62, 6);
+    const legShoeGeo = new THREE.CylinderGeometry(0.17, 0.21, 0.08, 6);
+    const legTipGeo = new THREE.BoxGeometry(0.18, 0.025, 0.18);
+    for (const side of [-1, 1]) {
+      const legPivot = new THREE.Group();
+      legPivot.position.set(side * 0.96, -0.92, -0.88);
+
+      const strut = new THREE.Mesh(legStrutGeo, alloy);
+      strut.position.set(side * 0.08, -0.26, 0);
+      strut.rotation.z = side * 0.24;
+      legPivot.add(strut);
+
+      const shoe = new THREE.Mesh(legShoeGeo, graphite);
+      shoe.position.set(side * 0.16, -0.56, 0);
+      legPivot.add(shoe);
+
+      const tip = new THREE.Mesh(legTipGeo, saffron);
+      tip.position.set(side * 0.16, -0.51, 0);
+      legPivot.add(tip);
+
+      group.add(legPivot);
+      frontLegs.push(legPivot);
+    }
+
+    // 3. Left Crane Armrest Console (Angled Belly-Cam / Nav MFD + 3D Thrust Bar + Throttle Lever)
+    // Tucked cleanly to the left flank so center & downward floor sightlines remain 100% open!
+    const sidePodGeo = new THREE.BoxGeometry(0.42, 0.16, 0.56);
+    const sideTrimGeo = new THREE.BoxGeometry(0.44, 0.024, 0.58);
+
+    const leftConsole = new THREE.Group();
+    leftConsole.position.set(-0.84, -0.54, -0.64);
+    leftConsole.rotation.y = 0.44;
+    const leftPod = new THREE.Mesh(sidePodGeo, graphite);
+    leftConsole.add(leftPod);
+    const leftTrim = new THREE.Mesh(sideTrimGeo, ceramic);
+    leftTrim.position.y = 0.092;
+    leftConsole.add(leftTrim);
+    group.add(leftConsole);
+
+    // Compact Left-Mounted Angled MFD Screen (Belly-Cam / Nav Compass)
+    const bezelGroup = new THREE.Group();
+    bezelGroup.position.set(-0.74, -0.32, -0.76);
+    bezelGroup.rotation.y = 0.44;
+    bezelGroup.rotation.x = -0.18;
+
+    const bezelGeo = new THREE.BoxGeometry(0.44, 0.28, 0.036);
+    const bezel = new THREE.Mesh(bezelGeo, deepHull);
+    bezelGroup.add(bezel);
+
+    const screenGeo = new THREE.PlaneGeometry(0.4, 0.248);
+    const screenMat = new THREE.MeshBasicMaterial({ map: dashTexture });
+    const screen = new THREE.Mesh(screenGeo, screenMat);
+    screen.position.z = 0.022; // Strictly forward of bezel front (0.018) -> zero Z-fighting
+    bezelGroup.add(screen);
+    group.add(bezelGroup);
+
+    // Live 3D Oven-Amber Thruster Power Bar mounted beside left pillar
+    const gaugeBackGeo = new THREE.BoxGeometry(0.085, 0.25, 0.028);
+    const leftGaugeBack = new THREE.Mesh(gaugeBackGeo, deepHull);
+    leftGaugeBack.position.set(-0.96, -0.22, -0.75);
+    leftGaugeBack.rotation.y = 0.48;
+    group.add(leftGaugeBack);
+
+    const thrustBarGeo = new THREE.BoxGeometry(0.048, 0.2, 0.022);
+    thrustBarGeo.translate(0, 0.1, 0); // Pivot at bottom so scale.y grows upward
+    const thrustBar = new THREE.Mesh(thrustBarGeo, ovenGlow);
+    thrustBar.position.set(-0.945, -0.32, -0.735);
+    thrustBar.rotation.y = 0.48;
+    thrustBar.scale.y = 0.05;
+    group.add(thrustBar);
+
+    // Animated Throttle Lever on Left Armrest
+    const throttle = new THREE.Group();
+    throttle.position.set(-0.78, -0.46, -0.52);
+    const throttleArmGeo = new THREE.CylinderGeometry(0.016, 0.02, 0.17, 6);
+    const throttleArm = new THREE.Mesh(throttleArmGeo, alloy);
+    throttleArm.position.y = 0.085;
+    throttle.add(throttleArm);
+    const throttleHandleGeo = new THREE.BoxGeometry(0.11, 0.036, 0.046);
+    const throttleHandle = new THREE.Mesh(throttleHandleGeo, saffron);
+    throttleHandle.position.y = 0.17;
+    throttle.add(throttleHandle);
+    group.add(throttle);
+
+    // 4. Right Crane Armrest Console (Animated Flight Stick + Live 3D Safe-Landing Speed Pillar LED)
+    const rightConsole = new THREE.Group();
+    rightConsole.position.set(0.84, -0.54, -0.64);
+    rightConsole.rotation.y = -0.44;
+    const rightPod = new THREE.Mesh(sidePodGeo, graphite);
+    rightConsole.add(rightPod);
+    const rightTrim = new THREE.Mesh(sideTrimGeo, ceramic);
+    rightTrim.position.y = 0.092;
+    rightConsole.add(rightTrim);
+    group.add(rightConsole);
+
+    const rightGaugeBack = new THREE.Mesh(gaugeBackGeo, deepHull);
+    rightGaugeBack.position.set(0.92, -0.22, -0.75);
+    rightGaugeBack.rotation.y = -0.48;
+    group.add(rightGaugeBack);
+
+    const speedMat = new THREE.MeshStandardMaterial({
+      color: PALETTE.mintTeal,
+      emissive: PALETTE.mintTeal,
+      emissiveIntensity: 1.05,
+      roughness: 0.3,
+      flatShading: true,
+    });
+    const speedBarGeo = new THREE.BoxGeometry(0.052, 0.2, 0.024);
+    const speedBar = new THREE.Mesh(speedBarGeo, speedMat);
+    speedBar.position.set(0.905, -0.22, -0.732);
+    speedBar.rotation.y = -0.48;
+    group.add(speedBar);
+
+    const stick = new THREE.Group();
+    stick.position.set(0.72, -0.48, -0.58);
+    const stickBootGeo = new THREE.CylinderGeometry(0.036, 0.068, 0.065, 6);
+    const stickBoot = new THREE.Mesh(stickBootGeo, deepHull);
+    stickBoot.position.y = 0.03;
+    stick.add(stickBoot);
+
+    const stickShaftGeo = new THREE.CylinderGeometry(0.016, 0.02, 0.2, 6);
+    const stickShaft = new THREE.Mesh(stickShaftGeo, graphite);
+    stickShaft.position.y = 0.13;
+    stick.add(stickShaft);
+
+    const stickGripGeo = new THREE.CylinderGeometry(0.03, 0.025, 0.1, 6);
+    const stickGrip = new THREE.Mesh(stickGripGeo, terracotta);
+    stickGrip.position.y = 0.22;
+    stick.add(stickGrip);
+
+    const triggerGeo = new THREE.BoxGeometry(0.02, 0.02, 0.025);
+    const trigger = new THREE.Mesh(triggerGeo, saffron);
+    trigger.position.set(0, 0.25, 0.026);
+    stick.add(trigger);
+    group.add(stick);
+
+    // 5. Signature Space Pizza Charm: Faceted Low-Poly Hanging Pizza Slice tucked at Upper-Right Visor Rail
+    const pizzaCharm = new THREE.Group();
+    pizzaCharm.position.set(0.66, 0.62, -0.66);
+
+    const stringGeo = new THREE.CylinderGeometry(0.004, 0.004, 0.09, 4);
+    const stringMesh = new THREE.Mesh(stringGeo, alloy);
+    stringMesh.position.y = -0.045;
+    pizzaCharm.add(stringMesh);
+
+    const sliceGeo = new THREE.ConeGeometry(0.052, 0.095, 3);
+    sliceGeo.rotateX(Math.PI);
+    sliceGeo.scale(1, 1, 0.22);
+    const sliceMesh = new THREE.Mesh(sliceGeo, saffron);
+    sliceMesh.position.y = -0.132;
+    pizzaCharm.add(sliceMesh);
+
+    const crustGeo = new THREE.BoxGeometry(0.09, 0.018, 0.022);
+    const crustMesh = new THREE.Mesh(crustGeo, this.mats.warmStone);
+    crustMesh.position.y = -0.088;
+    pizzaCharm.add(crustMesh);
+
+    const pepGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.02, 5);
+    pepGeo.rotateX(Math.PI / 2);
+    const pep1 = new THREE.Mesh(pepGeo, terracotta);
+    pep1.position.set(-0.013, -0.122, 0.004);
+    pizzaCharm.add(pep1);
+    const pep2 = new THREE.Mesh(pepGeo, terracotta);
+    pep2.position.set(0.013, -0.138, 0.004);
+    pizzaCharm.add(pep2);
+    group.add(pizzaCharm);
+
+    // Subtle warm cockpit console bounce light so side consoles stay legible in Night Shift
+    const cabinLight = new THREE.PointLight(PALETTE.warmWindow, 0.45, 2.8, 1.5);
+    cabinLight.position.set(0, -0.1, -0.58);
+    group.add(cabinLight);
+
+    this.disposables.push(
+      pillarGeo,
+      chinRibGeo,
+      browGeo,
+      browTrimGeo,
+      chinRailGeo,
+      glassTintMat,
+      floorEtchGeo,
+      pedalGeo,
+      pedalStemGeo,
+      legStrutGeo,
+      legShoeGeo,
+      legTipGeo,
+      sidePodGeo,
+      sideTrimGeo,
+      bezelGeo,
+      screenGeo,
+      screenMat,
+      gaugeBackGeo,
+      thrustBarGeo,
+      throttleArmGeo,
+      throttleHandleGeo,
+      speedMat,
+      speedBarGeo,
+      stickBootGeo,
+      stickShaftGeo,
+      stickGripGeo,
+      triggerGeo,
+      stringGeo,
+      sliceGeo,
+      crustGeo,
+      pepGeo
+    );
+
+    return {
+      group,
+      stick,
+      throttle,
+      thrustBar,
+      speedMat,
+      pizzaCharm,
+      frontLegs,
+    };
+  }
+
+  private buildPlatform(
+    def: PlatformDef,
+    maxAniso: number,
+    pizzaSignTex: THREE.CanvasTexture
+  ): PlatformVisual {
+    const group = new THREE.Group();
+    group.position.set(def.x, def.y, def.z);
+    const { ceramic, graphite, deepHull, alloy, terracotta, saffron, windowGlow, ovenGlow, tealGlow } = this.mats;
+
+    const deckTex = createPadDeckTexture(
+      def.code,
+      def.accentColor,
+      Boolean(def.isPizzeria),
+      maxAniso
+    );
+    const deckMat = new THREE.MeshStandardMaterial({
+      map: deckTex,
+      roughness: 0.62,
+      metalness: 0.24,
+      flatShading: true,
+    });
+    const rimLights = new THREE.MeshStandardMaterial({
+      color: def.accentColor,
+      emissive: def.accentColor,
+      emissiveIntensity: 0.75,
+      roughness: 0.36,
+      flatShading: true,
+    });
+
+    // 1. Main faceted octagonal landing deck slab (top surface at y = 0)
+    const deckGeo = new THREE.CylinderGeometry(def.radius, def.radius * 0.94, 0.56, 8);
+    const deckMesh = new THREE.Mesh(deckGeo, [graphite, deckMat, deepHull]);
+    deckMesh.position.y = -0.28;
+    deckMesh.receiveShadow = true;
+    deckMesh.castShadow = !this.isSoftwareGl;
+    group.add(deckMesh);
+
+    // 2. Ceramic Cream beveled rim collar & stepped industrial undercarriage
+    const rimCollarGeo = new THREE.CylinderGeometry(
+      def.radius * 1.02,
+      def.radius * 0.99,
+      0.16,
+      8,
+      1,
+      true
+    );
+    const rimCollar = new THREE.Mesh(rimCollarGeo, ceramic);
+    rimCollar.position.y = -0.1;
+    group.add(rimCollar);
+
+    const underGeo = new THREE.CylinderGeometry(def.radius * 0.74, def.radius * 0.42, 1.55, 8);
+    const underMesh = new THREE.Mesh(underGeo, deepHull);
+    underMesh.position.y = -1.32;
+    group.add(underMesh);
+
+    // Glowing anti-gravity hover ring under every floating platform (explains why pads float!)
+    const hoverCoreGeo = new THREE.CylinderGeometry(def.radius * 0.38, def.radius * 0.26, 0.34, 8);
+    const hoverCore = new THREE.Mesh(hoverCoreGeo, tealGlow);
+    hoverCore.position.y = -2.22;
+    group.add(hoverCore);
+
+    // 4 faceted perimeter corner beacon pylons
+    const bollardBaseGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.48, 6);
+    const bollardCapGeo = new THREE.OctahedronGeometry(0.16, 0);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const bx = Math.cos(a) * (def.radius - 0.32);
+      const bz = Math.sin(a) * (def.radius - 0.32);
+      const base = new THREE.Mesh(bollardBaseGeo, alloy);
+      base.position.set(bx, 0.24, bz);
+      group.add(base);
+      const cap = new THREE.Mesh(bollardCapGeo, rimLights);
+      cap.position.set(bx, 0.58, bz);
+      group.add(cap);
+    }
+
+    // 3. Cohesive Modular Orbital Outpost House ("Häuschen") in Ceramic Cream & Graphite Slate
+    const houseTf = getPlatformHouseTransform(def);
+    const houseAnchor = new THREE.Group();
+    houseAnchor.position.set(houseTf.localX, 0, houseTf.localZ);
+    houseAnchor.rotation.y = houseTf.rotY;
+
+    // Grounded cantilevered steel balcony + stacked ceramic trim + recessed deck plate (zero coplanar faces!)
+    const porchGeo = new THREE.BoxGeometry(3.86, 0.4, 3.26);
+    const porch = new THREE.Mesh(porchGeo, graphite);
+    porch.position.set(0, -0.34, -0.1); // spans y = -0.54 .. -0.14
+    porch.receiveShadow = true;
+    houseAnchor.add(porch);
+
+    const porchTrimGeo = new THREE.BoxGeometry(3.96, 0.08, 3.36);
+    const porchTrim = new THREE.Mesh(porchTrimGeo, ceramic);
+    porchTrim.position.set(0, -0.1, -0.1); // spans y = -0.14 .. -0.06
+    porchTrim.receiveShadow = true;
+    houseAnchor.add(porchTrim);
+
+    const porchTopGeo = new THREE.BoxGeometry(3.74, 0.04, 3.14);
+    const porchTop = new THREE.Mesh(porchTopGeo, graphite);
+    porchTop.position.set(0, -0.04, -0.1); // spans y = -0.06 .. -0.02 (cleanly below pad deck y = 0.00)
+    porchTop.receiveShadow = true;
+    houseAnchor.add(porchTop);
+
+    const braceGeo = new THREE.BoxGeometry(2.2, 0.26, 1.9);
+    const brace = new THREE.Mesh(braceGeo, deepHull);
+    brace.position.set(0, -0.95, 0.35);
+    brace.rotation.x = 0.55;
+    houseAnchor.add(brace);
+
+    // Modular Habitat / Pizzeria Body (grounded cleanly on porchTop at y = -0.02)
+    const cabinGeo = new THREE.BoxGeometry(2.92, 2.04, 2.12);
+    const cabin = new THREE.Mesh(cabinGeo, ceramic);
+    cabin.position.set(0, 1.0, -0.35);
+    cabin.castShadow = !this.isSoftwareGl;
+    cabin.receiveShadow = true;
+    houseAnchor.add(cabin);
+
+    // Graphite structural corner pilasters & base plinth
+    const plinthGeo = new THREE.BoxGeometry(3.04, 0.3, 2.24);
+    const plinth = new THREE.Mesh(plinthGeo, graphite);
+    plinth.position.set(0, 0.13, -0.35);
+    houseAnchor.add(plinth);
+
+    const ribGeo = new THREE.BoxGeometry(0.18, 2.06, 0.18);
+    for (const rx of [-1.42, 1.42]) {
+      for (const rz of [-1.36, 0.66]) {
+        const rib = new THREE.Mesh(ribGeo, graphite);
+        rib.position.set(rx, 1.01, rz);
+        houseAnchor.add(rib);
+      }
+    }
+
+    // Harmonized color accent fascia band wrapping the upper roofline
+    const fasciaGeo = new THREE.BoxGeometry(3.08, 0.22, 2.28);
+    const fascia = new THREE.Mesh(fasciaGeo, def.isPizzeria ? terracotta : rimLights);
+    fascia.position.set(0, 1.94, -0.35);
+    houseAnchor.add(fascia);
+
+    // Recessed airlock entrance door facing the landing pad
+    const doorFrameGeo = new THREE.BoxGeometry(0.92, 1.44, 0.16);
+    const doorFrame = new THREE.Mesh(doorFrameGeo, alloy);
+    doorFrame.position.set(-0.56, 0.7, 0.72);
+    houseAnchor.add(doorFrame);
+
+    const doorPanelGeo = new THREE.BoxGeometry(0.7, 1.24, 0.18);
+    const doorPanel = new THREE.Mesh(doorPanelGeo, deepHull);
+    doorPanel.position.set(-0.56, 0.66, 0.74);
+    houseAnchor.add(doorPanel);
+
+    // Warm glowing panoramic front & side windows with Graphite frames
+    const winFrameGeo = new THREE.BoxGeometry(1.16, 0.74, 0.16);
+    const winFrame = new THREE.Mesh(winFrameGeo, graphite);
+    winFrame.position.set(0.58, 1.15, 0.72);
+    houseAnchor.add(winFrame);
+
+    const winPaneGeo = new THREE.BoxGeometry(0.98, 0.56, 0.18);
+    const frontWin = new THREE.Mesh(winPaneGeo, def.isPizzeria ? ovenGlow : windowGlow);
+    frontWin.position.set(0.58, 1.15, 0.74);
+    houseAnchor.add(frontWin);
+
+    const sideFrameGeo = new THREE.BoxGeometry(0.12, 0.72, 1.12);
+    const sideWinGeo = new THREE.BoxGeometry(0.16, 0.56, 0.96);
+    for (const sx of [-1.46, 1.46]) {
+      const sFrame = new THREE.Mesh(sideFrameGeo, graphite);
+      sFrame.position.set(sx, 1.15, -0.35);
+      houseAnchor.add(sFrame);
+      const sPane = new THREE.Mesh(sideWinGeo, windowGlow);
+      sPane.position.set(sx + Math.sign(sx) * 0.02, 1.15, -0.35);
+      houseAnchor.add(sPane);
+    }
+
+    // Cantilevered porch canopy awning
+    const awningGeo = new THREE.BoxGeometry(2.86, 0.14, 0.66);
+    const awning = new THREE.Mesh(awningGeo, def.isPizzeria ? terracotta : graphite);
+    awning.position.set(0, 1.66, 0.96);
+    awning.rotation.x = 0.16;
+    houseAnchor.add(awning);
+
+    // Roof Architecture: Pizzeria Vesuvio gets faceted Terracotta oven dome + chimney + PIZZA sign;
+    // Outpost stations get chamfered Graphite modular roof deck + rotating radar dish or solar wings!
+    let dishSpinner: THREE.Object3D | undefined;
+    if (def.isPizzeria) {
+      const roofSlabGeo = new THREE.BoxGeometry(3.16, 0.24, 2.36);
+      const roofSlab = new THREE.Mesh(roofSlabGeo, terracotta);
+      roofSlab.position.set(0, 2.16, -0.35);
+      houseAnchor.add(roofSlab);
+
+      const domeGeo = new THREE.CylinderGeometry(0.75, 1.12, 0.76, 8);
+      const dome = new THREE.Mesh(domeGeo, terracotta);
+      dome.position.set(-0.35, 2.66, -0.38);
+      houseAnchor.add(dome);
+
+      const chimneyGeo = new THREE.CylinderGeometry(0.22, 0.28, 1.25, 6);
+      const chimney = new THREE.Mesh(chimneyGeo, alloy);
+      chimney.position.set(0.82, 2.86, -0.45);
+      houseAnchor.add(chimney);
+
+      const miniSignMat = new THREE.MeshStandardMaterial({
+        map: pizzaSignTex,
+        emissive: PALETTE.warmWindow,
+        emissiveMap: pizzaSignTex,
+        emissiveIntensity: 0.45,
+        roughness: 0.45,
+        flatShading: true,
+      });
+      const miniSignGeo = new THREE.BoxGeometry(1.45, 0.48, 0.16);
+      const miniSign = new THREE.Mesh(miniSignGeo, miniSignMat);
+      miniSign.position.set(0, 2.52, 0.68);
+      houseAnchor.add(miniSign);
+
+      this.disposables.push(roofSlabGeo, domeGeo, chimneyGeo, miniSignMat, miniSignGeo);
+    } else {
+      // Chamfered modular orbital roof cap (matching every other structure's bevel grammar!)
+      const roofCapGeo = new THREE.CylinderGeometry(1.52, 2.12, 0.56, 4);
+      roofCapGeo.rotateY(Math.PI / 4);
+      const roofCap = new THREE.Mesh(roofCapGeo, graphite);
+      roofCap.scale.set(1.06, 1, 0.78);
+      roofCap.position.set(0, 2.3, -0.35);
+      houseAnchor.add(roofCap);
+
+      // Rotating faceted comm dish on even pads, twin angled solar wing panels on odd pads
+      const mastGeo = new THREE.CylinderGeometry(0.08, 0.12, 0.72, 6);
+      const mast = new THREE.Mesh(mastGeo, alloy);
+      mast.position.set(0.6, 2.82, -0.4);
+      houseAnchor.add(mast);
+
+      if (def.id % 2 === 0) {
+        const dishGroup = new THREE.Group();
+        dishGroup.position.set(0.6, 3.24, -0.4);
+        const dishGeo = new THREE.ConeGeometry(0.68, 0.34, 8, 1, true);
+        dishGeo.rotateX(Math.PI * 0.32);
+        const dish = new THREE.Mesh(dishGeo, ceramic);
+        dishGroup.add(dish);
+        const tipGeo = new THREE.OctahedronGeometry(0.14, 0);
+        const tip = new THREE.Mesh(tipGeo, rimLights);
+        tip.position.set(0, 0.14, 0.24);
+        dishGroup.add(tip);
+        houseAnchor.add(dishGroup);
+        dishSpinner = dishGroup;
+        this.disposables.push(dishGeo, tipGeo);
+      } else {
+        const panelGeo = new THREE.BoxGeometry(1.9, 0.08, 0.74);
+        const panelMat = new THREE.MeshStandardMaterial({
+          color: 0x224066,
+          emissive: 0x102948,
+          emissiveIntensity: 0.4,
+          roughness: 0.38,
+          metalness: 0.45,
+          flatShading: true,
+        });
+        const panel = new THREE.Mesh(panelGeo, panelMat);
+        panel.position.set(0.55, 3.16, -0.4);
+        panel.rotation.x = 0.28;
+        houseAnchor.add(panel);
+        this.disposables.push(panelGeo, panelMat);
+      }
+
+      this.disposables.push(roofCapGeo, mastGeo);
+    }
+
+    // 4. Faceted Low-Poly Space Customer ("Männchen") — visible ONLY when this house ordered a pizza!
+    const customerGroup = new THREE.Group();
+    customerGroup.position.set(-0.56, 0, 1.14);
+    customerGroup.visible = false;
+
+    const torsoGeo = new THREE.CylinderGeometry(0.18, 0.24, 0.56, 6);
+    const torso = new THREE.Mesh(torsoGeo, ceramic);
+    torso.position.y = 0.54;
+    customerGroup.add(torso);
+
+    const packGeo = new THREE.BoxGeometry(0.26, 0.36, 0.16);
+    const pack = new THREE.Mesh(packGeo, saffron);
+    pack.position.set(0, 0.58, -0.2);
+    customerGroup.add(pack);
+
+    const legsGeo = new THREE.CylinderGeometry(0.16, 0.18, 0.28, 6);
+    const legs = new THREE.Mesh(legsGeo, graphite);
+    legs.position.y = 0.14;
+    customerGroup.add(legs);
+
+    const headGeo = new THREE.IcosahedronGeometry(0.24, 0);
+    const head = new THREE.Mesh(headGeo, ceramic);
+    head.position.y = 0.99;
+    customerGroup.add(head);
+
+    const visorGeo = new THREE.BoxGeometry(0.26, 0.14, 0.14);
+    const visor = new THREE.Mesh(visorGeo, tealGlow);
+    visor.position.set(0, 0.99, 0.16);
+    customerGroup.add(visor);
+
+    const customerArm = new THREE.Group();
+    customerArm.position.set(0.25, 0.74, 0);
+    const armGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.38, 5);
+    const armMesh = new THREE.Mesh(armGeo, saffron);
+    armMesh.position.set(0.08, 0.14, 0);
+    armMesh.rotation.z = -0.45;
+    customerArm.add(armMesh);
+    customerGroup.add(customerArm);
+
+    houseAnchor.add(customerGroup);
+    group.add(houseAnchor);
+
+    // 4b. Orbital Fuel Pump Station ("Tank-Zapfsäule") on P1 & P6 (grounded cleanly at y = 0)
+    let fuelGaugeMat: THREE.MeshStandardMaterial | undefined;
+    if (def.hasFuelPump) {
+      const pumpAnchor = new THREE.Group();
+      // Place fuel kiosk opposite the house along the perimeter edge so landing center stays clear
+      const houseAngle = Math.atan2(houseTf.localZ, houseTf.localX);
+      const pumpAngle = houseAngle + Math.PI * 0.72;
+      const pumpDist = def.radius - 0.95;
+      const px = Math.cos(pumpAngle) * pumpDist;
+      const pz = Math.sin(pumpAngle) * pumpDist;
+      pumpAnchor.position.set(px, 0, pz);
+      pumpAnchor.rotation.y = Math.atan2(-px, -pz);
+
+      const pumpBaseGeo = new THREE.BoxGeometry(0.86, 0.14, 0.58);
+      const pumpBase = new THREE.Mesh(pumpBaseGeo, graphite);
+      pumpBase.position.y = 0.07;
+      pumpAnchor.add(pumpBase);
+
+      const pumpBodyGeo = new THREE.BoxGeometry(0.62, 1.18, 0.4);
+      const pumpBody = new THREE.Mesh(pumpBodyGeo, ceramic);
+      pumpBody.position.y = 0.73;
+      pumpAnchor.add(pumpBody);
+
+      const pumpCapGeo = new THREE.BoxGeometry(0.74, 0.16, 0.52);
+      const pumpCap = new THREE.Mesh(pumpCapGeo, saffron);
+      pumpCap.position.y = 1.4;
+      pumpAnchor.add(pumpCap);
+
+      fuelGaugeMat = new THREE.MeshStandardMaterial({
+        color: PALETTE.skyHolo,
+        emissive: PALETTE.skyHolo,
+        emissiveIntensity: 0.4,
+        roughness: 0.3,
+        flatShading: true,
+      });
+      const gaugeGeo = new THREE.BoxGeometry(0.36, 0.54, 0.06);
+      const gauge = new THREE.Mesh(gaugeGeo, fuelGaugeMat);
+      gauge.position.set(0, 0.84, 0.21);
+      pumpAnchor.add(gauge);
+
+      const hoseGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.75, 5);
+      const hose = new THREE.Mesh(hoseGeo, alloy);
+      hose.position.set(0.38, 0.72, 0.06);
+      hose.rotation.z = -0.22;
+      pumpAnchor.add(hose);
+
+      group.add(pumpAnchor);
+      this.disposables.push(pumpBaseGeo, pumpBodyGeo, pumpCapGeo, fuelGaugeMat, gaugeGeo, hoseGeo);
+    }
+
+    // 5. Octagonal translucent holographic beacon column for active target pad
+    const beaconGeo = new THREE.CylinderGeometry(
+      def.radius * 0.88,
+      def.radius * 0.94,
+      15,
+      8,
+      1,
+      true
+    );
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: PALETTE.mintTeal,
+      transparent: true,
+      opacity: 0.15,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const beaconMesh = new THREE.Mesh(beaconGeo, beaconMat);
+    beaconMesh.position.y = 7.5;
+    beaconMesh.visible = false;
+    group.add(beaconMesh);
+
+    this.disposables.push(
+      deckTex,
+      deckMat,
+      rimLights,
+      deckGeo,
+      rimCollarGeo,
+      underGeo,
+      hoverCoreGeo,
+      bollardBaseGeo,
+      bollardCapGeo,
+      porchGeo,
+      porchTrimGeo,
+      porchTopGeo,
+      braceGeo,
+      cabinGeo,
+      plinthGeo,
+      ribGeo,
+      fasciaGeo,
+      doorFrameGeo,
+      doorPanelGeo,
+      winFrameGeo,
+      winPaneGeo,
+      sideFrameGeo,
+      sideWinGeo,
+      awningGeo,
+      torsoGeo,
+      packGeo,
+      legsGeo,
+      headGeo,
+      visorGeo,
+      armGeo,
+      beaconGeo,
+      beaconMat
+    );
+
+    return {
+      def,
+      group,
+      beaconMesh,
+      beaconMat,
+      rimLights,
+      customerGroup,
+      customerArm,
+      dishSpinner,
+      fuelGaugeMat,
+    };
+  }
+
+  private buildMeteor(id: string, radius: number): MeteorVisual {
+    const group = new THREE.Group();
+    group.visible = false;
+
+    const rockGeo = new THREE.IcosahedronGeometry(radius, 0);
+    const rock = new THREE.Mesh(rockGeo, this.mats.basalt);
+    group.add(rock);
+
+    const coreGeo = new THREE.OctahedronGeometry(radius * 0.88, 0);
+    const coreMat = new THREE.MeshStandardMaterial({
+      color: PALETTE.ovenAmber,
+      emissive: 0xff6229,
+      emissiveIntensity: 1.5,
+      roughness: 0.35,
+      flatShading: true,
+    });
+    const core = new THREE.Mesh(coreGeo, coreMat);
+    core.scale.set(1.12, 0.72, 1.12);
+    group.add(core);
+
+    this.disposables.push(rockGeo, coreGeo, coreMat);
+    return { id, group };
+  }
+
+  private buildObstacle(obs: ObstacleState): ObstacleVisual {
+    const group = new THREE.Group();
+    group.position.set(obs.x, obs.y, obs.z);
+    const { graphite, ceramic, alloy, coralGlow, windowGlow, basalt, oreCrystal } = this.mats;
+
+    if (obs.kind === 'drone') {
+      // Cohesive Ceramic + Graphite hexagonal orbital cargo drone with spinning Signal Coral gyro ring
+      const coreGeo = new THREE.CylinderGeometry(0.82, 0.96, 0.86, 6);
+      const core = new THREE.Mesh(coreGeo, graphite);
+      group.add(core);
+
+      const capGeo = new THREE.CylinderGeometry(0.58, 0.82, 0.34, 6);
+      const cap = new THREE.Mesh(capGeo, ceramic);
+      cap.position.y = 0.56;
+      group.add(cap);
+
+      const finGeo = new THREE.BoxGeometry(2.5, 0.14, 0.44);
+      const fin = new THREE.Mesh(finGeo, alloy);
+      group.add(fin);
+
+      const ringGeo = new THREE.TorusGeometry(1.48, 0.12, 5, 8);
+      ringGeo.rotateX(Math.PI / 2);
+      const ring = new THREE.Mesh(ringGeo, coralGlow);
+      group.add(ring);
+
+      const eyeGeo = new THREE.OctahedronGeometry(0.32, 0);
+      const eye = new THREE.Mesh(eyeGeo, windowGlow);
+      eye.position.set(0, 0.05, -0.96);
+      group.add(eye);
+
+      this.disposables.push(coreGeo, capGeo, finGeo, ringGeo, eyeGeo);
+      return { id: obs.id, group, spinner: ring };
+    }
+
+    // Stylized faceted basalt asteroid cluster with warm saffron ore crystal facets
+    const rockGeo = new THREE.DodecahedronGeometry(obs.radius, 1);
+    const posAttr = rockGeo.attributes.position;
+    for (let i = 0; i < posAttr.count; i++) {
+      const vx = posAttr.getX(i);
+      const vy = posAttr.getY(i);
+      const vz = posAttr.getZ(i);
+      const jitter = 0.86 + 0.24 * Math.sin(vx * 1.7 + vy * 2.1 + vz * 1.3);
+      posAttr.setXYZ(i, vx * jitter, vy * jitter, vz * jitter);
+    }
+    rockGeo.computeVertexNormals();
+    const rock = new THREE.Mesh(rockGeo, basalt);
+    rock.castShadow = !this.isSoftwareGl;
+    group.add(rock);
+
+    const crystalGeo = new THREE.OctahedronGeometry(obs.radius * 0.38, 0);
+    const c1 = new THREE.Mesh(crystalGeo, oreCrystal);
+    c1.position.set(obs.radius * 0.54, obs.radius * 0.24, 0.25);
+    c1.rotation.set(0.4, 0.6, 0.2);
+    group.add(c1);
+
+    const c2 = new THREE.Mesh(crystalGeo, oreCrystal);
+    c2.scale.setScalar(0.65);
+    c2.position.set(-obs.radius * 0.42, -obs.radius * 0.22, obs.radius * 0.4);
+    c2.rotation.set(1.1, 0.3, 0.8);
+    group.add(c2);
+
+    this.disposables.push(rockGeo, crystalGeo);
+    return { id: obs.id, group };
+  }
+
+  private spawnExhaustParticle(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    scale: number
+  ): void {
+    for (let i = 0; i < this.maxParticles; i++) {
+      const p = this.exhaustParticles[i];
+      if (p.life <= 0) {
+        p.x = x + (Math.random() - 0.5) * 0.24;
+        p.y = y + (Math.random() - 0.5) * 0.14;
+        p.z = z + (Math.random() - 0.5) * 0.24;
+        p.vx = vx + (Math.random() - 0.5) * 1.3;
+        p.vy = vy + (Math.random() - 0.5) * 0.9;
+        p.vz = vz + (Math.random() - 0.5) * 1.3;
+        p.maxLife = 0.26 + Math.random() * 0.22;
+        p.life = p.maxLife;
+        p.scale = scale;
+        return;
+      }
+    }
+  }
+
+  public syncAndRender(
+    world: WorldState,
+    dt: number,
+    cameraMode: CameraMode = 'chase',
+    lookDown = false
+  ): void {
+    const { ship, order } = world;
+    const safeDt = Math.min(dt, 0.05);
+    const isWrecked =
+      world.phase === 'wrecked' ||
+      (world.phase === 'gameover' && world.gameOverCause === 'fleet_destroyed');
+    const isCockpit = cameraMode === 'cockpit' && world.phase !== 'title' && !isWrecked;
+
+    // 1. Update ship transform (update world matrix immediately so cockpit camera is 100% frame-locked)
+    this.shipGroup.position.set(ship.x, ship.y, ship.z);
+    this.shipGroup.rotation.order = 'YXZ';
+    this.shipGroup.rotation.set(ship.pitch, ship.yaw, ship.roll);
+    this.shipGroup.updateMatrixWorld(true);
+
+    this.exteriorShipGroup.visible = !isCockpit && !isWrecked;
+    this.cockpitGroup.visible = isCockpit;
+
+    // Animate 3D crash explosion wreckage & tumbling pizza boxes when active
+    if (isWrecked && this.wreckActive) {
+      this.wreckElapsed += safeDt;
+      for (let i = 0; i < this.wreckPieces.length; i++) {
+        const p = this.wreckPieces[i];
+        p.vy -= 2.2 * safeDt;
+        p.mesh.position.x += p.vx * safeDt;
+        p.mesh.position.y += p.vy * safeDt;
+        p.mesh.position.z += p.vz * safeDt;
+        p.mesh.rotation.x += p.rx * safeDt;
+        p.mesh.rotation.y += p.ry * safeDt;
+        p.mesh.rotation.z += p.rz * safeDt;
+      }
+      const flashFrac = Math.max(0, 1 - this.wreckElapsed / 0.62);
+      if (flashFrac > 0.01) {
+        this.wreckFlashMesh.visible = true;
+        this.wreckFlashMesh.scale.setScalar(0.8 + (1 - flashFrac) * 4.2);
+        this.wreckFlashMesh.rotation.y += safeDt * 4.5;
+        this.wreckFlashMat.opacity = flashFrac * 0.92;
+        this.wreckLight.intensity = flashFrac * 14;
+      } else {
+        this.wreckFlashMesh.visible = false;
+        this.wreckLight.intensity = 0;
+      }
+    } else if (!isWrecked && this.wreckActive) {
+      this.wreckActive = false;
+      this.wreckGroup.visible = false;
+      this.wreckLight.intensity = 0;
+    }
+
+    // Retract / extend 4 exterior landing struts & 2 visible front crane landing skids smoothly
+    const foldAngle = (1 - ship.gearAnim) * 1.25;
+    this.landingStruts.forEach((strut, idx) => {
+      const side = idx % 2 === 0 ? -1 : 1;
+      strut.rotation.z = -side * foldAngle;
+    });
+    this.cockpitFrontLegs.forEach((leg, idx) => {
+      const side = idx === 0 ? -1 : 1;
+      leg.rotation.z = -side * foldAngle * 0.85;
+    });
+
+    // Hot-box glows warm when carrying a hot pizza
+    this.hotBoxGlowMat.emissiveIntensity =
+      order.phase === 'deliver' ? 0.95 + Math.sin(world.elapsed * 6) * 0.22 : 0.12;
+
+    // Thruster flames driven by residual spools
+    const flicker = 0.86 + Math.random() * 0.28;
+    if (ship.liftSpool > 0.04) {
+      this.mainFlame.visible = true;
+      this.mainFlame.scale.set(
+        0.5 + ship.liftSpool * 0.55,
+        (0.35 + ship.liftSpool * 0.92) * flicker,
+        0.5 + ship.liftSpool * 0.55
+      );
+      this.shipThrusterLight.intensity = ship.liftSpool * 6.0;
+      if (Math.random() < ship.liftSpool * 0.85) {
+        this.spawnExhaustParticle(
+          ship.x,
+          ship.y - 1.1,
+          ship.z,
+          ship.vx * 0.2,
+          -6.5 - ship.liftSpool * 4,
+          ship.vz * 0.2,
+          0.92
+        );
+      }
+    } else {
+      this.mainFlame.visible = false;
+      this.shipThrusterLight.intensity = 0;
+    }
+
+    const fwdX = -Math.sin(ship.yaw);
+    const fwdZ = -Math.cos(ship.yaw);
+
+    this.rearFlames.forEach((flame) => {
+      flame.visible = ship.forwardSpool > 0.04;
+      if (flame.visible) {
+        flame.scale.set(0.6, 0.6, (0.4 + ship.forwardSpool * 1.08) * flicker);
+      }
+    });
+    if (ship.forwardSpool > 0.12 && Math.random() < ship.forwardSpool * 0.65) {
+      this.spawnExhaustParticle(
+        ship.x - fwdX * 1.4,
+        ship.y - 0.05,
+        ship.z - fwdZ * 1.4,
+        -fwdX * 7,
+        0,
+        -fwdZ * 7,
+        0.68
+      );
+    }
+
+    this.retroFlames.forEach((flame) => {
+      flame.visible = ship.reverseSpool > 0.04;
+      if (flame.visible) {
+        flame.scale.set(0.55, 0.55, (0.35 + ship.reverseSpool * 0.88) * flicker);
+      }
+    });
+
+    // Update instanced faceted exhaust particles
+    for (let i = 0; i < this.maxParticles; i++) {
+      const p = this.exhaustParticles[i];
+      if (p.life > 0) {
+        p.life -= safeDt;
+        p.x += p.vx * safeDt;
+        p.y += p.vy * safeDt;
+        p.z += p.vz * safeDt;
+        const frac = Math.max(0, p.life / p.maxLife);
+        _dummy.position.set(p.x, p.y, p.z);
+        _dummy.rotation.set(p.life * 4, p.life * 6, 0);
+        _dummy.scale.setScalar(p.scale * (0.25 + frac * 0.88));
+        _dummy.updateMatrix();
+        this.exhaustMesh.setMatrixAt(i, _dummy.matrix);
+      } else {
+        _dummy.position.set(0, -999, 0);
+        _dummy.scale.setScalar(0.001);
+        _dummy.updateMatrix();
+        this.exhaustMesh.setMatrixAt(i, _dummy.matrix);
+      }
+    }
+    this.exhaustMesh.instanceMatrix.needsUpdate = true;
+
+    // 0. Smoothly lerp shift atmosphere (sky dome, fog, directional & hemisphere lights, headlight)
+    const { shift } = world;
+    const atmoLerp = Math.min(1, safeDt * 1.8);
+    _tmpColor.setHex(shift.skyZenith);
+    this.skyUniforms.uZenith.value.lerp(_tmpColor, atmoLerp);
+    _tmpColor.setHex(shift.skyHorizon);
+    this.skyUniforms.uHorizon.value.lerp(_tmpColor, atmoLerp);
+    _tmpColor.setHex(shift.skyAbyss);
+    this.skyUniforms.uAbyss.value.lerp(_tmpColor, atmoLerp);
+    _tmpColor.setHex(shift.skyNebula);
+    this.skyUniforms.uNebula.value.lerp(_tmpColor, atmoLerp);
+    _tmpColor.setHex(shift.fogColor);
+    this.fog.color.lerp(_tmpColor, atmoLerp);
+    (this.scene.background as THREE.Color).copy(this.fog.color);
+
+    _tmpColor.setHex(shift.keyLightColor);
+    this.keyLight.color.lerp(_tmpColor, atmoLerp);
+    this.keyLight.intensity = THREE.MathUtils.damp(
+      this.keyLight.intensity,
+      shift.keyLightIntensity,
+      2.4,
+      safeDt
+    );
+
+    _tmpColor.setHex(shift.hemiSky);
+    this.hemiLight.color.lerp(_tmpColor, atmoLerp);
+    _tmpColor.setHex(shift.hemiGround);
+    this.hemiLight.groundColor.lerp(_tmpColor, atmoLerp);
+    this.hemiLight.intensity = THREE.MathUtils.damp(
+      this.hemiLight.intensity,
+      shift.hemiIntensity,
+      2.4,
+      safeDt
+    );
+
+    const targetHeadlight = shift.nightMode ? 22 : 0;
+    this.shipHeadlight.intensity = THREE.MathUtils.damp(
+      this.shipHeadlight.intensity,
+      targetHeadlight,
+      3.5,
+      safeDt
+    );
+
+    // 2. Update vertical landing alignment laser & octagonal projected reticle
+    const padBelow = ship.padDirectlyBelowId
+      ? world.platforms.find((p) => p.id === ship.padDirectlyBelowId)
+      : null;
+
+    if (padBelow && ship.landedPadId === null) {
+      const targetY = padBelow.y + 0.04;
+      const posAttr = this.guideLine.geometry.attributes.position as THREE.BufferAttribute;
+      posAttr.setXYZ(0, ship.x, ship.y - 1.15, ship.z);
+      posAttr.setXYZ(1, ship.x, targetY, ship.z);
+      posAttr.needsUpdate = true;
+      this.guideLine.visible = true;
+
+      this.guideRing.visible = true;
+      this.guideRing.position.set(ship.x, targetY, ship.z);
+      this.guideRing.rotation.z = world.elapsed * 0.7;
+      this.guideRing.scale.setScalar(isCockpit ? 1.18 : 1.0);
+      this.guideRingMat.opacity = isCockpit ? 0.95 : 0.85;
+      const safeColor =
+        Math.abs(ship.vy) <= 7.4 && Math.hypot(ship.vx, ship.vz) <= 9.5
+          ? PALETTE.mintTeal
+          : PALETTE.saffronGold;
+      this.guideRingMat.color.setHex(safeColor);
+      (this.guideLine.material as THREE.LineBasicMaterial).color.setHex(safeColor);
+    } else {
+      this.guideLine.visible = false;
+      this.guideRing.visible = false;
+    }
+
+    // 3. Update platforms (live moving positions!), multi-target VIP beacons, fuel gauges & waving customers
+    for (const pad of world.platforms) {
+      const vis = this.platformVisuals.get(pad.id);
+      if (!vis) continue;
+      vis.group.position.set(pad.x, pad.y, pad.z);
+
+      const isPickupPad = order.phase === 'pickup' && pad.id === order.pickupPadId;
+      const isDeliveryTarget = order.phase === 'deliver' && order.targetPadIds.includes(pad.id);
+      const isActive = isPickupPad || isDeliveryTarget;
+      const hasOrderedPizza = order.targetPadIds.includes(pad.id);
+
+      vis.beaconMesh.visible = isActive;
+      vis.customerGroup.visible = hasOrderedPizza;
+
+      if (vis.dishSpinner) {
+        vis.dishSpinner.rotation.y += safeDt * 0.65;
+      }
+
+      if (vis.fuelGaugeMat) {
+        if (shift.fuelEnabled) {
+          const isRefuelingHere = ship.refueling && ship.landedPadId === pad.id;
+          vis.fuelGaugeMat.emissiveIntensity = isRefuelingHere
+            ? 1.8 + Math.sin(world.elapsed * 14) * 0.5
+            : 1.05 + Math.sin(world.elapsed * 3) * 0.2;
+        } else {
+          vis.fuelGaugeMat.emissiveIntensity = 0.25;
+        }
+      }
+
+      if (isActive) {
+        vis.beaconMat.color.setHex(isPickupPad ? PALETTE.saffronGold : PALETTE.mintTeal);
+        vis.beaconMat.opacity = 0.12 + Math.sin(world.elapsed * 3.0) * 0.04;
+        vis.rimLights.emissiveIntensity = 1.35 + Math.sin(world.elapsed * 4.2) * 0.35;
+      } else {
+        vis.rimLights.emissiveIntensity = 0.42;
+      }
+
+      if (hasOrderedPizza) {
+        vis.customerArm.rotation.z = Math.sin(world.elapsed * 9) * 0.55 + 0.35;
+        vis.customerGroup.position.y = Math.abs(Math.sin(world.elapsed * 4.5)) * 0.15;
+      }
+    }
+
+    // 4. Update obstacle transforms
+    for (const obs of world.obstacles) {
+      const vis = this.obstacleVisuals.get(obs.id);
+      if (!vis) continue;
+      vis.group.position.set(obs.x, obs.y, obs.z);
+      vis.group.rotation.y = obs.rotY;
+      vis.group.rotation.x = obs.rotX;
+      if (vis.spinner) {
+        vis.spinner.rotation.z += safeDt * 2.6;
+      }
+    }
+
+    // 4b. Update glowing meteors (Night Shift / Shift 4+)
+    for (const m of world.meteors) {
+      const vis = this.meteorVisuals.get(m.id);
+      if (!vis) continue;
+      vis.group.visible = m.active;
+      if (m.active) {
+        vis.group.position.set(m.x, m.y, m.z);
+        vis.group.rotation.set(m.rotX, m.rotY, 0);
+      }
+    }
+
+    // 4c. Update solar wind streaks (Shift 3+)
+    const windStrength = Math.abs(world.windX);
+    if (windStrength > 0.25) {
+      this.windMesh.visible = true;
+      const windDir = Math.sign(world.windX);
+      for (let i = 0; i < this.maxWindStreaks; i++) {
+        const s = this.windStreaks[i];
+        s.x += windDir * s.speed * (0.45 + windStrength * 0.35) * safeDt;
+        if (s.x > ship.x + 36) s.x = ship.x - 36;
+        if (s.x < ship.x - 36) s.x = ship.x + 36;
+        if (Math.abs(s.z - ship.z) > 36) {
+          s.z = ship.z + (Math.random() - 0.5) * 64;
+        }
+        _dummy.position.set(s.x, s.y, s.z);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(s.len * Math.min(1.5, windStrength * 0.6), 1, 1);
+        _dummy.updateMatrix();
+        this.windMesh.setMatrixAt(i, _dummy.matrix);
+      }
+      this.windMesh.instanceMatrix.needsUpdate = true;
+    } else {
+      this.windMesh.visible = false;
+    }
+
+    // 4d. Update Fifth-Element flying hover-cars (position, yaw & angry bump wobble)
+    for (const car of world.traffic) {
+      const vis = this.trafficVisuals.get(car.id);
+      if (!vis) continue;
+      vis.position.set(car.x, car.y, car.z);
+      vis.rotation.order = 'YXZ';
+      const wobble = car.wobbleTimer > 0 ? Math.sin(car.wobbleTimer * 22) * 0.34 * (car.wobbleTimer / 1.6) : 0;
+      vis.rotation.set(wobble * 0.5, car.yaw, wobble);
+    }
+
+    // 4e. Update Space-Polizei Cruiser + flashing Red/Blue siren strobe lights!
+    const pol = world.police;
+    this.policeVisual.group.position.set(pol.x, pol.y, pol.z);
+    this.policeVisual.group.rotation.order = 'YXZ';
+    this.policeVisual.group.rotation.set(pol.pitch, pol.yaw, pol.roll);
+    const isBluePhase = Math.sin(pol.sirenPhase) >= 0;
+    if (pol.behavior === 'chasing') {
+      this.policeVisual.blueMat.emissiveIntensity = isBluePhase ? 3.4 : 0.15;
+      this.policeVisual.redMat.emissiveIntensity = isBluePhase ? 0.15 : 3.4;
+      this.policeVisual.sirenLight.color.setHex(isBluePhase ? 0x3b82f6 : 0xef4444);
+      this.policeVisual.sirenLight.intensity = 9.5;
+      const boostScale = 0.9 + Math.random() * 0.4;
+      for (const fl of this.policeVisual.boostFlames) {
+        fl.visible = true;
+        fl.scale.set(1, 1, boostScale);
+      }
+    } else {
+      this.policeVisual.blueMat.emissiveIntensity = isBluePhase ? 1.2 : 0.2;
+      this.policeVisual.redMat.emissiveIntensity = 0.15;
+      this.policeVisual.sirenLight.color.setHex(0x3b82f6);
+      this.policeVisual.sirenLight.intensity = isBluePhase ? 1.8 : 0.4;
+      for (const fl of this.policeVisual.boostFlames) {
+        fl.visible = true;
+        fl.scale.set(0.6, 0.6, 0.45);
+      }
+    }
+
+    // 5. Camera Rig: Seamless First-Person Cockpit View OR Damped Third-Person Chase View
+    const speed = Math.hypot(ship.vx, ship.vy, ship.vz);
+
+    if (isCockpit) {
+      // Animate cockpit flight stick, throttle lever, 3D gauges, hanging pizza charm & Belly-Cam MFD
+      const stickPitch = (ship.reverseSpool - ship.forwardSpool) * 0.32;
+      const stickRoll = Math.max(-0.36, Math.min(0.36, ship.yawVel * 0.24));
+      this.cockpitStick.rotation.x = THREE.MathUtils.damp(
+        this.cockpitStick.rotation.x,
+        stickPitch,
+        12,
+        safeDt
+      );
+      this.cockpitStick.rotation.z = THREE.MathUtils.damp(
+        this.cockpitStick.rotation.z,
+        stickRoll,
+        12,
+        safeDt
+      );
+
+      this.cockpitThrottle.rotation.x = THREE.MathUtils.damp(
+        this.cockpitThrottle.rotation.x,
+        -0.18 - ship.liftSpool * 0.58,
+        10,
+        safeDt
+      );
+
+      this.cockpitThrustBar.scale.y = Math.max(0.05, ship.liftSpool);
+      const safeLanding =
+        Math.abs(ship.vy) <= 7.4 && Math.hypot(ship.vx, ship.vz) <= 9.5;
+      this.cockpitSpeedMat.color.setHex(safeLanding ? PALETTE.mintTeal : PALETTE.saffronGold);
+      this.cockpitSpeedMat.emissive.setHex(safeLanding ? PALETTE.mintTeal : PALETTE.saffronGold);
+
+      // Hanging low-poly pizza charm reacts playfully to inertia & turns
+      const targetCharmZ = Math.max(-0.48, Math.min(0.48, -ship.roll * 1.45 - ship.yawVel * 0.14));
+      const targetCharmX = Math.max(
+        -0.38,
+        Math.min(0.38, (ship.forwardSpool - ship.reverseSpool) * 0.32 + Math.sin(world.elapsed * 2.4) * 0.03)
+      );
+      this.charmSwingZ = THREE.MathUtils.damp(this.charmSwingZ, targetCharmZ, 5.5, safeDt);
+      this.charmSwingX = THREE.MathUtils.damp(this.charmSwingX, targetCharmX, 5.5, safeDt);
+      this.cockpitPizzaCharm.rotation.set(this.charmSwingX, 0, this.charmSwingZ);
+
+      // Refresh live dashboard MFD texture (Belly-Cam Landing Crosshair / Cruise Compass)
+      this.cockpitDisplay.update(world, performance.now());
+
+      // Subtle pilot head inertia sway inside the crane seat
+      const targetSwayX = Math.max(-0.036, Math.min(0.036, -ship.yawVel * 0.02));
+      const targetSwayY = Math.max(-0.032, Math.min(0.028, -ship.vy * 0.0036));
+      const targetSwayZ = (ship.forwardSpool - ship.reverseSpool) * 0.03;
+      this.headSwayX = THREE.MathUtils.damp(this.headSwayX, targetSwayX, 6.5, safeDt);
+      this.headSwayY = THREE.MathUtils.damp(this.headSwayY, targetSwayY, 6.5, safeDt);
+      this.headSwayZ = THREE.MathUtils.damp(this.headSwayZ, targetSwayZ, 6.5, safeDt);
+
+      // Smart Crane-Cab Gaze: naturally angled downward over the glass floor,
+      // smoothly dipping deeper when approaching a pad, hovering over a pad, descending, or holding F!
+      let targetPitchDip = -0.2; // Comfortable crane-operator forward+down cruise overview (~11.5° down)
+      if (ship.landedPadId !== null) {
+        targetPitchDip = -0.14; // Level forward launch sightline while docked
+      } else if (lookDown) {
+        targetPitchDip = -0.82; // Manual crane floor inspection ("Bodenblick [F]")
+      } else if (ship.padDirectlyBelowId !== null && ship.altitudeToPad < 16) {
+        // Hovering directly over a platform: tilt down smoothly so the pad & reticle stay dead-center in the floor window
+        const proximity = Math.max(0, Math.min(1, 1 - ship.altitudeToPad / 16));
+        targetPitchDip = -0.44 - proximity * 0.24; // up to -0.68 rad (~39° down; with 80° FOV sees to -79° straight down!)
+      } else {
+        // Pre-dip gently when nearing any platform from above so it never slips below the view
+        let nearApproach = false;
+        for (const p of world.platforms) {
+          const hd = Math.hypot(ship.x - p.x, ship.z - p.z);
+          if (hd < p.radius + 11.5 && ship.y >= p.y - 1 && ship.y <= p.y + 18) {
+            nearApproach = true;
+            break;
+          }
+        }
+        if (nearApproach) {
+          targetPitchDip = -0.38;
+        }
+      }
+      if (!lookDown && ship.landedPadId === null && ship.downSpool > 0.1) {
+        targetPitchDip -= ship.downSpool * 0.14;
+      }
+      this.cockpitPitchDip = THREE.MathUtils.damp(this.cockpitPitchDip, targetPitchDip, 4.8, safeDt);
+
+      // Eye position tracks pilot seat in the forward crane nose
+      _localEye.set(this.headSwayX, 0.56 + this.headSwayY, -0.58 + this.headSwayZ);
+      _localEye.applyMatrix4(this.shipGroup.matrixWorld);
+
+      // Horizon-stabilized world-space look target (decoupled from braking ship.pitch nose-bobbing!)
+      const cosDip = Math.cos(this.cockpitPitchDip);
+      const sinDip = Math.sin(this.cockpitPitchDip);
+      _localLook.set(
+        _localEye.x + fwdX * cosDip * 20,
+        _localEye.y + sinDip * 20,
+        _localEye.z + fwdZ * cosDip * 20
+      );
+
+      // Gentle 18% roll coupling keeps horizon steady & prevents disorientation while banking
+      _worldUp.set(-Math.sin(ship.roll * 0.18), Math.cos(ship.roll * 0.18), 0);
+      _worldUp.applyAxisAngle(THREE.Object3D.DEFAULT_UP, ship.yaw);
+      this.camera.up.copy(_worldUp);
+      this.camera.position.copy(_localEye);
+      this.camera.lookAt(_localLook);
+
+      // Keep chase cam shadow state synced so switching back to Chase is smooth
+      this.camPos.set(ship.x - fwdX * 13.8, ship.y + 5.4, ship.z - fwdZ * 13.8);
+      this.camLook.set(ship.x + fwdX * 5.2, ship.y + 0.5, ship.z + fwdZ * 5.2);
+
+      // Wide panoramic crane-cab FOV (80° -> 86°) for crystal-clear spatial & floor visibility
+      const targetFov = 80 + Math.min(6.0, speed * 0.28);
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5.0, safeDt);
+        this.camera.updateProjectionMatrix();
+      }
+    } else if (isWrecked) {
+      // Dramatic external crash camera pull-back orbiting the exploding ship & scattering pizza boxes!
+      this.camera.up.set(0, 1, 0);
+      const wo = world.wreckOrigin;
+      const pullDist = 11.5 + Math.min(11.5, this.wreckElapsed * 5.8);
+      const orbitA = ship.yaw + this.wreckElapsed * 0.55;
+      _vecB.set(
+        wo.x + Math.sin(orbitA) * pullDist,
+        wo.y + 4.4 + Math.min(4.2, this.wreckElapsed * 1.9),
+        wo.z + Math.cos(orbitA) * pullDist
+      );
+      _vecC.set(wo.x, wo.y + 0.4, wo.z);
+
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _vecB.x, 3.8, safeDt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _vecB.y, 3.8, safeDt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _vecB.z, 3.8, safeDt);
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _vecC.x, 6.0, safeDt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _vecC.y, 6.0, safeDt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _vecC.z, 6.0, safeDt);
+
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+
+      if (Math.abs(this.camera.fov - 62) > 0.05) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 62, 4.5, safeDt);
+        this.camera.updateProjectionMatrix();
+      }
+    } else {
+      this.camera.up.set(0, 1, 0);
+      const chaseDist = world.phase === 'title' ? 11.8 : 13.8;
+      const chaseHeight = world.phase === 'title' ? 4.5 : 5.4;
+
+      if (world.phase === 'title') {
+        const orbitA = world.elapsed * 0.24;
+        _vecB.set(
+          ship.x + Math.sin(orbitA) * chaseDist,
+          ship.y + chaseHeight,
+          ship.z + Math.cos(orbitA) * chaseDist
+        );
+        _vecC.set(ship.x + 1.2, ship.y + 0.8, ship.z);
+      } else {
+        _vecB.set(
+          ship.x - fwdX * chaseDist - ship.vx * 0.14,
+          ship.y + chaseHeight - ship.vy * 0.12,
+          ship.z - fwdZ * chaseDist - ship.vz * 0.14
+        );
+        _vecC.set(
+          ship.x + fwdX * 5.2 + ship.vx * 0.22,
+          ship.y + 0.5 + ship.vy * 0.1,
+          ship.z + fwdZ * 5.2 + ship.vz * 0.22
+        );
+      }
+
+      const camLambda = 5.4;
+      this.camPos.x = THREE.MathUtils.damp(this.camPos.x, _vecB.x, camLambda, safeDt);
+      this.camPos.y = THREE.MathUtils.damp(this.camPos.y, _vecB.y, camLambda, safeDt);
+      this.camPos.z = THREE.MathUtils.damp(this.camPos.z, _vecB.z, camLambda, safeDt);
+
+      this.camLook.x = THREE.MathUtils.damp(this.camLook.x, _vecC.x, 7.2, safeDt);
+      this.camLook.y = THREE.MathUtils.damp(this.camLook.y, _vecC.y, 7.2, safeDt);
+      this.camLook.z = THREE.MathUtils.damp(this.camLook.z, _vecC.z, 7.2, safeDt);
+
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+
+      const targetFov = 56 + Math.min(9.5, speed * 0.48);
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4.5, safeDt);
+        this.camera.updateProjectionMatrix();
+      }
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  public resize(width: number, height: number): void {
+    const w = Math.max(width, 1);
+    const h = Math.max(height, 1);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  }
+
+  public dispose(): void {
+    this.mats.dispose();
+    for (const item of this.disposables) {
+      item.dispose();
+    }
+    this.disposables = [];
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement) {
+      this.renderer.domElement.parentElement.removeChild(this.renderer.domElement);
+    }
+  }
+}

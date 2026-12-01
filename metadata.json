@@ -1,0 +1,6 @@
+{
+  "name": "Space Pizza",
+  "description": "Retro 3D & 2D physics-based space pizza delivery game inspired by C64 Space Taxi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

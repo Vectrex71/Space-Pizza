@@ -1,0 +1,768 @@
+import { useEffect, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Flame,
+  Fuel,
+  Moon,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+  Trophy,
+  Wind,
+  Wrench,
+} from 'lucide-react';
+import hangarBannerImg from '../assets/images/hangar_shift_banner_1796153040958.jpg';
+import ecoReactorImg from '../assets/images/upgrade_eco_reactor_1796153041106.jpg';
+import thermoBoxImg from '../assets/images/upgrade_thermo_box_1796153038482.jpg';
+import titanHullImg from '../assets/images/upgrade_titan_hull_1796153039297.jpg';
+import turboThrustersImg from '../assets/images/upgrade_turbo_thrusters_1796153038892.jpg';
+import {
+  getCourierRank,
+  getLuigiVerdict,
+  isTop5Score,
+  type HighscoreEntry,
+} from '../game/highscores';
+import type { UpgradeOption } from '../game/shifts';
+import type { HudSnapshot, PlatformDef } from '../game/types';
+
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+
+const UPGRADE_VISUALS: Record<
+  UpgradeOption['id'],
+  {
+    image: string;
+    accentBorder: string;
+    effectClass: string;
+    glowStrip: string;
+    tagLabel: string;
+  }
+> = {
+  brakeBoost: {
+    image: turboThrustersImg,
+    accentBorder: 'hover:border-amber-400',
+    effectClass: 'text-amber-300 bg-amber-500/15 border-amber-400/45',
+    glowStrip: 'from-amber-400 via-orange-500 to-sky-400',
+    tagLabel: 'ANTRIEB',
+  },
+  thermoBox: {
+    image: thermoBoxImg,
+    accentBorder: 'hover:border-orange-400',
+    effectClass: 'text-orange-200 bg-red-500/15 border-orange-400/45',
+    glowStrip: 'from-red-500 via-amber-400 to-yellow-300',
+    tagLabel: 'THERMO',
+  },
+  reinforcedHull: {
+    image: titanHullImg,
+    accentBorder: 'hover:border-sky-400',
+    effectClass: 'text-sky-200 bg-sky-500/15 border-sky-400/45',
+    glowStrip: 'from-sky-400 via-cyan-300 to-amber-400',
+    tagLabel: 'PANZERUNG',
+  },
+  fuelSaver: {
+    image: ecoReactorImg,
+    accentBorder: 'hover:border-emerald-400',
+    effectClass: 'text-emerald-200 bg-emerald-500/15 border-emerald-400/45',
+    glowStrip: 'from-emerald-400 via-teal-300 to-amber-300',
+    tagLabel: 'REAKTOR',
+  },
+};
+
+interface TitleOverlayProps {
+  hud: HudSnapshot;
+  pickupPad: PlatformDef;
+  deliveryPad: PlatformDef;
+  highscores: HighscoreEntry[];
+  onStart: () => void;
+}
+
+export function ArcadeTitleOverlay({
+  hud,
+  pickupPad,
+  deliveryPad,
+  highscores,
+  onStart,
+}: TitleOverlayProps) {
+  return (
+    <div className="fixed inset-0 z-30 flex flex-col justify-between bg-gradient-to-b from-[#050812]/80 via-transparent to-[#050812]/90 p-4 sm:p-6">
+      {/* TOP BAR: Extruded Arcade Cabinet Marquee (left) + Glowing Hall of Fame Bezel (right) */}
+      <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
+        <div className="select-none">
+          <div className="arcade-skew inline-block bg-amber-500 px-3 py-0.5 shadow-[0_3px_0_#7c2d12]">
+            <span className="arcade-unskew block font-mono-tabular text-[11px] font-extrabold tracking-[0.22em] text-slate-950">
+              ORBITAL ARCADE · SEKTOR 07
+            </span>
+          </div>
+
+          <h1
+            className="font-display arcade-skew mt-2 text-5xl font-black italic tracking-wider text-white sm:text-7xl"
+            style={{
+              textShadow:
+                '0 4px 0 #b45309, 0 8px 0 #451a03, 0 0 28px rgba(251, 191, 36, 0.45)',
+            }}
+          >
+            SPACE <span className="text-amber-400">PIZZA</span>
+          </h1>
+
+          {/* Retro dual racing stripe underline */}
+          <div className="arcade-skew mt-1.5 flex h-1.5 w-64 overflow-hidden sm:w-80">
+            <div className="h-full w-3/5 bg-amber-400" />
+            <div className="h-full w-1/5 bg-orange-500" />
+            <div className="h-full w-1/5 bg-red-500" />
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] font-bold tracking-wider">
+            <span className="bg-[#080f1f]/90 px-2 py-0.5 border border-amber-400/50 text-amber-200">
+              3 SHUTTLES
+            </span>
+            <span className="bg-[#080f1f]/90 px-2 py-0.5 border border-emerald-400/50 text-emerald-300">
+              5★ KUNDENWERTUNG
+            </span>
+            <span className="bg-[#080f1f]/90 px-2 py-0.5 border border-sky-400/50 text-sky-300">
+              SKY-TRAFFIC &amp; SPACE-POLIZEI
+            </span>
+          </div>
+        </div>
+
+        {/* Classic Top-Right Arcade Cabinet Highscore Bezel */}
+        <div className="arcade-frame arcade-scanlines hud-corners hidden w-68 overflow-hidden sm:block">
+          <div className="arcade-hazard-amber h-2 w-full" />
+          <div className="p-3">
+            <div className="flex items-center justify-between border-b-2 border-amber-400/35 pb-1.5">
+              <span className="font-display flex items-center gap-1.5 text-xs font-extrabold tracking-widest text-amber-300">
+                <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                HALL OF FAME
+              </span>
+              <span className="font-mono-tabular text-[10px] font-bold text-sky-300">
+                TOP 5
+              </span>
+            </div>
+            <div className="mt-2 space-y-1">
+              {highscores.map((entry, idx) => (
+                <div
+                  key={entry.id}
+                  className={`flex items-center justify-between px-2 py-1 font-mono-tabular text-xs ${
+                    idx === 0
+                      ? 'bg-amber-500/20 border-l-2 border-amber-400'
+                      : 'bg-slate-900/60'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`w-5 font-extrabold ${
+                        idx === 0 ? 'led-amber' : 'text-slate-400'
+                      }`}
+                    >
+                      #{idx + 1}
+                    </span>
+                    <span className="font-extrabold tracking-[0.2em] text-white">
+                      {entry.initials}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-slate-400">{entry.deliveries}P</span>
+                    <span className="font-extrabold text-amber-300">
+                      {String(entry.score).padStart(5, '0')}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* BOTTOM ARCADE START ZONE: Pure floating Play Button + Slim Key Strip (zero heavy web card!) */}
+      <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3 pb-1">
+        <div className="arcade-skew border-2 border-emerald-400/70 bg-[#071512]/90 px-4 py-1 shadow-[0_3px_0_#020617]">
+          <span className="arcade-unskew block font-mono-tabular text-xs font-extrabold tracking-wider text-emerald-300">
+            ERSTER AUFTRAG: {pickupPad.code} → {deliveryPad.code} · {hud.order.timeLimit}s LIEFERZEIT
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={onStart}
+          className="arcade-btn-primary arcade-skew font-display flex items-center justify-center gap-3 px-10 py-4 text-xl font-black tracking-[0.14em] text-slate-950 cursor-pointer sm:text-2xl"
+        >
+          <span className="arcade-unskew flex items-center gap-2.5">
+            <Play className="h-5 w-5 fill-current" />
+            <span>SPIEL STARTEN</span>
+          </span>
+        </button>
+
+        {/* Compact Floating Arcade Controls Strip (single clean row on desktop) */}
+        <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 border-y border-amber-400/25 bg-[#060b16]/82 px-4 py-2 text-xs text-slate-200 sm:flex-nowrap">
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="arcade-keycap">SPACE</span>
+            <span className="font-mono-tabular text-[11px] font-bold">SCHUB</span>
+          </div>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="arcade-keycap">WASD</span>
+            <span className="font-mono-tabular text-[10px] text-slate-400">/</span>
+            <span
+              className="inline-flex items-center gap-0.5"
+              aria-label="Pfeiltasten"
+              title="Pfeiltasten (Links, Hoch, Runter, Rechts)"
+            >
+              {(
+                [
+                  { label: 'Links', points: '7,2 2,5 7,8' },
+                  { label: 'Hoch', points: '5,2 8,7 2,7' },
+                  { label: 'Runter', points: '2,3 8,3 5,8' },
+                  { label: 'Rechts', points: '3,2 8,5 3,8' },
+                ] as const
+              ).map((arrow) => (
+                <span
+                  key={arrow.label}
+                  className="arcade-keycap !min-w-0 !h-[21px] !w-[21px] !p-0"
+                  aria-hidden="true"
+                >
+                  <svg viewBox="0 0 10 10" className="h-2.5 w-2.5 fill-current">
+                    <polygon points={arrow.points} />
+                  </svg>
+                </span>
+              ))}
+            </span>
+            <span className="font-mono-tabular text-[11px] font-bold">STEUERN</span>
+          </div>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="arcade-keycap">SHIFT</span>
+            <span className="font-mono-tabular text-[11px] font-bold">SINKEN</span>
+          </div>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="arcade-keycap">C</span>
+            <span className="font-mono-tabular text-[11px] font-bold">KRAN-COCKPIT</span>
+          </div>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="arcade-keycap">F</span>
+            <span className="font-mono-tabular text-[11px] font-bold">BODENBLICK</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface UpgradeOverlayProps {
+  hud: HudSnapshot;
+  onPickUpgrade: (id: UpgradeOption['id']) => void;
+}
+
+export function ArcadeUpgradeOverlay({ hud, onPickUpgrade }: UpgradeOverlayProps) {
+  const shiftBadges: { label: string; tone: string; icon: 'grav' | 'fuel' | 'wind' | 'night' }[] = [
+    {
+      label: `GRAVITATION ${Math.round(hud.shift.gravityMult * 100)}%`,
+      tone: 'border-sky-400/60 bg-sky-950/80 text-sky-200',
+      icon: 'grav',
+    },
+  ];
+  if (hud.shift.fuelEnabled) {
+    shiftBadges.push({
+      label: 'TANK-MODUS P1 & P6',
+      tone: 'border-amber-400/60 bg-amber-950/80 text-amber-200',
+      icon: 'fuel',
+    });
+  }
+  if (hud.shift.windEnabled) {
+    shiftBadges.push({
+      label: 'SONNENWIND-BÖEN',
+      tone: 'border-orange-400/65 bg-orange-950/80 text-orange-200',
+      icon: 'wind',
+    });
+  }
+  if (hud.shift.meteorsEnabled) {
+    shiftBadges.push({
+      label: 'METEORITEN & NACHT',
+      tone: 'border-red-400/65 bg-red-950/80 text-red-200',
+      icon: 'night',
+    });
+  }
+
+  return (
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#040710]/84 p-3 sm:p-5">
+      <div className="arcade-frame arcade-scanlines hud-corners w-full max-w-4xl max-h-[95vh] overflow-y-auto">
+        {/* Top Industrial Caution Stripe */}
+        <div className="arcade-hazard-amber h-3 w-full" />
+
+        {/* Cinematic Orbital Hangar Pit-Stop Header */}
+        <div className="relative h-36 w-full overflow-hidden border-b-2 border-amber-400/50 sm:h-44">
+          <img
+            src={hangarBannerImg}
+            alt="Orbitaler Space-Pizza Reparatur-Hangar"
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover object-center"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#080e1d] via-[#080e1d]/55 to-[#080e1d]/30" />
+
+          {/* Top-Left & Top-Right Hangar Telemetry Strips */}
+          <div className="absolute inset-x-4 top-3 flex items-center justify-between gap-2 sm:inset-x-6">
+            <div className="arcade-skew bg-emerald-400 px-3 py-0.5 shadow-[0_3px_0_#064e3b]">
+              <span className="arcade-unskew block font-mono-tabular text-[11px] font-black tracking-[0.18em] text-slate-950">
+                {hud.deliveries} PIZZEN GELIEFERT · BOXENSTOPP!
+              </span>
+            </div>
+            <div className="hidden items-center gap-1.5 border border-amber-400/50 bg-[#070d1b]/90 px-2.5 py-1 font-mono-tabular text-[10px] font-bold text-slate-200 sm:flex">
+              <Wrench className="h-3.5 w-3.5 text-amber-400" />
+              <span>ORBITAL-WERKSTATT</span>
+            </div>
+          </div>
+
+          {/* Bottom-Left Shift Title + Condition Chips over Scrim */}
+          <div className="absolute inset-x-4 bottom-3 flex flex-wrap items-end justify-between gap-2 sm:inset-x-6">
+            <div>
+              <h2
+                className="font-display arcade-skew text-2xl font-black italic tracking-wider text-white sm:text-4xl"
+                style={{ textShadow: '0 3px 0 #7c2d12, 0 0 20px rgba(251, 191, 36, 0.45)' }}
+              >
+                {hud.shift.name}
+              </h2>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {shiftBadges.map((b) => (
+                  <span
+                    key={b.label}
+                    className={`inline-flex items-center gap-1 border px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold tracking-wider ${b.tone}`}
+                  >
+                    {b.icon === 'grav' && <Moon className="h-3 w-3" />}
+                    {b.icon === 'fuel' && <Fuel className="h-3 w-3" />}
+                    {b.icon === 'wind' && <Wind className="h-3 w-3" />}
+                    {b.icon === 'night' && <Flame className="h-3 w-3" />}
+                    {b.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="hidden items-center gap-1.5 border border-slate-600/80 bg-[#070d1b]/92 px-2.5 py-1 font-mono-tabular text-[11px] font-bold text-slate-200 sm:flex">
+              <span className="arcade-keycap">1</span>
+              <span className="arcade-keycap">2</span>
+              <span className="arcade-keycap">3</span>
+              <span className="ml-1 text-[10px] text-amber-300">ODER KLICK</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Hangar Briefing + 3 Illustrated Upgrade Module Cards */}
+        <div className="p-4 sm:p-5">
+          <div className="border-l-4 border-amber-400 bg-[#0e172c]/90 px-3.5 py-2 font-mono-tabular text-xs leading-relaxed text-slate-200 sm:text-sm">
+            {hud.shift.summary}
+          </div>
+
+          <div className="mt-4 flex items-center justify-between">
+            <span className="font-display text-xs font-black tracking-[0.2em] text-amber-300 sm:text-sm">
+              WÄHLE 1 SCHIFFS-MODUL FÜR DIE NÄCHSTE SCHICHT:
+            </span>
+            <span className="font-mono-tabular text-[10px] font-bold text-slate-400">
+              KOSTENLOSER EINBAU
+            </span>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+            {hud.pendingUpgrades.map((opt, idx) => {
+              const currentLevel = hud.upgrades[opt.id];
+              const visual = UPGRADE_VISUALS[opt.id];
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onPickUpgrade(opt.id)}
+                  className={`cockpit-switch group flex flex-col overflow-hidden p-0 text-left cursor-pointer transition-all hover:-translate-y-1 ${visual.accentBorder}`}
+                >
+                  {/* Illustrated 4:3 Upgrade Module Artwork */}
+                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#060a14]">
+                    <img
+                      src={visual.image}
+                      alt={opt.title}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0b1224] via-transparent to-[#050914]/55" />
+
+                    {/* Top-Left Keycap + Top-Right Module / Level Tag */}
+                    <div className="absolute inset-x-2.5 top-2.5 flex items-center justify-between gap-1">
+                      <span className="arcade-keycap">{idx + 1}</span>
+                      {currentLevel > 0 ? (
+                        <span className="border border-sky-400/80 bg-[#071426]/92 px-2 py-0.5 font-mono-tabular text-[10px] font-black text-sky-300">
+                          LVL {currentLevel} → {currentLevel + 1}
+                        </span>
+                      ) : (
+                        <span className="border border-amber-400/55 bg-[#080f20]/90 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold tracking-widest text-amber-300">
+                          {visual.tagLabel}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Glowing Color Accent Bar */}
+                  <div className={`h-1 w-full bg-gradient-to-r ${visual.glowStrip}`} />
+
+                  {/* Module Specs & Install CTA */}
+                  <div className="flex flex-1 flex-col justify-between p-3.5">
+                    <div>
+                      <div className="font-display text-base font-black tracking-wide text-white group-hover:text-amber-300">
+                        {opt.title}
+                      </div>
+                      <div
+                        className={`mt-1.5 inline-block border px-2 py-0.5 font-mono-tabular text-[11px] font-extrabold ${visual.effectClass}`}
+                      >
+                        {opt.effect}
+                      </div>
+                      <p className="mt-2 text-xs leading-snug text-slate-300">{opt.detail}</p>
+                    </div>
+
+                    <div className="mt-3 border-t border-white/10 pt-2 text-center font-display text-[11px] font-black tracking-[0.18em] text-amber-400 group-hover:text-amber-200">
+                      ▶ MODUL EINBAUEN
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface GameOverOverlayProps {
+  hud: HudSnapshot;
+  highscores: HighscoreEntry[];
+  onSaveHighscore: (initials: string, rankTitle: string) => string;
+  onRestart: () => void;
+}
+
+export function ArcadeGameOverOverlay({
+  hud,
+  highscores,
+  onSaveHighscore,
+  onRestart,
+}: GameOverOverlayProps) {
+  const qualifies = isTop5Score(hud.score, highscores);
+  const rank = getCourierRank(hud.score, hud.deliveries);
+  const verdict = getLuigiVerdict(
+    hud.gameOverCause,
+    hud.deliveries,
+    hud.coldPizzas,
+    hud.crashes,
+    hud.policeWarnings,
+    hud.policeFines
+  );
+
+  const [letters, setLetters] = useState<[number, number, number]>([0, 0, 0]);
+  const [activeSlot, setActiveSlot] = useState(0);
+  const [savedId, setSavedId] = useState<string | null>(null);
+
+  const initialsStr = `${ALPHABET[letters[0]]}${ALPHABET[letters[1]]}${ALPHABET[letters[2]]}`;
+
+  const cycleSlot = (slot: number, delta: number) => {
+    setLetters((prev) => {
+      const next: [number, number, number] = [...prev];
+      next[slot] = (next[slot] + delta + ALPHABET.length) % ALPHABET.length;
+      return next;
+    });
+    setActiveSlot(slot);
+  };
+
+  const commitScore = () => {
+    if (savedId || !qualifies) return;
+    const id = onSaveHighscore(initialsStr, rank.title);
+    setSavedId(id);
+  };
+
+  // Classic C64 keyboard entry for the 3-letter arcade initials
+  useEffect(() => {
+    if (!qualifies || savedId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'ArrowUp') {
+        e.preventDefault();
+        cycleSlot(activeSlot, 1);
+      } else if (e.code === 'ArrowDown') {
+        e.preventDefault();
+        cycleSlot(activeSlot, -1);
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveSlot((s) => Math.max(0, s - 1));
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        setActiveSlot((s) => Math.min(2, s + 1));
+      } else if (e.code === 'Backspace') {
+        e.preventDefault();
+        setActiveSlot((s) => Math.max(0, s - 1));
+      } else if (e.code === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = onSaveHighscore(initialsStr, rank.title);
+        setSavedId(id);
+      } else if (e.key.length === 1) {
+        const ch = e.key.toUpperCase();
+        const idx = ALPHABET.indexOf(ch);
+        if (idx >= 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          setLetters((prev) => {
+            const next: [number, number, number] = [...prev];
+            next[activeSlot] = idx;
+            return next;
+          });
+          setActiveSlot((s) => Math.min(2, s + 1));
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [activeSlot, initialsStr, onSaveHighscore, qualifies, rank.title, savedId]);
+
+  const isPoliceFired = hud.policeWarnings >= hud.maxPoliceWarnings;
+  const isFired = hud.gameOverCause === 'fired';
+
+  const causeBanner = isPoliceFired
+    ? `SPACE-POLIZEI · ${hud.policeWarnings}/${hud.maxPoliceWarnings} VERWARNUNGEN · LAPPEN WEG`
+    : isFired
+      ? 'SPACE-YELP · 0 / 5 STERNE · KÜNDIGUNG'
+      : 'FIRMENFLOTTE · 0 / 3 SHUTTLES · TOTALSCHADEN';
+
+  return (
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#04060e]/84 p-3 sm:p-5">
+      <div className="arcade-frame-danger arcade-scanlines w-full max-w-3xl max-h-[95vh] overflow-y-auto">
+        {/* Top Dramatic Hazard Bar (Police Red/Blue if revoked, else Industrial Amber/Black) */}
+        <div className={`h-3.5 w-full ${isPoliceFired ? 'arcade-hazard-police' : 'arcade-hazard-amber'}`} />
+
+        <div className="p-4 sm:p-6">
+          {/* Arcade Game Over Marquee Header */}
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b-2 border-red-500/35 pb-3">
+            <div>
+              <div className="font-mono-tabular text-xs font-extrabold tracking-[0.18em] text-red-400">
+                {causeBanner}
+              </div>
+              <h2
+                className="font-display arcade-skew mt-1 text-3xl font-black italic tracking-wider text-white sm:text-4xl"
+                style={{ textShadow: '0 3px 0 #7f1d1d, 0 0 22px rgba(239, 68, 68, 0.5)' }}
+              >
+                GAME OVER · <span className="text-red-400">{verdict.headline}</span>
+              </h2>
+            </div>
+
+            <div className="border-2 border-slate-700 bg-[#0b1224] px-3 py-1.5 text-right">
+              <div className="font-mono-tabular text-[10px] font-bold tracking-widest text-slate-400">
+                KURIER-RANG
+              </div>
+              <div
+                className="font-display text-sm font-black tracking-wider sm:text-base"
+                style={{ color: rank.badgeColor }}
+              >
+                {rank.title}
+              </div>
+            </div>
+          </div>
+
+          {/* Luigi's Vesuvio Funk-Abrechnung Terminal */}
+          <div className="mt-4 border-2 border-amber-400/55 bg-[#12192b] px-4 py-3 shadow-[inset_0_0_18px_rgba(245,158,11,0.08)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono-tabular text-[10px] font-extrabold tracking-[0.2em] text-amber-400">
+                LUIGIS PIZZERIA-ABRECHNUNG · VESUVIO FUNK
+              </span>
+              {hud.policeWarnings > 0 && (
+                <span className="flex items-center gap-1 bg-red-500/20 border border-red-400/60 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold text-red-300">
+                  <ShieldAlert className="h-3 w-3" />
+                  POLIZEI-BUSSE: -{hud.policeFines} Cr ({hud.policeWarnings}/{hud.maxPoliceWarnings})
+                </span>
+              )}
+            </div>
+            <p className="mt-1.5 text-sm font-medium leading-relaxed text-amber-50">
+              {verdict.quote}
+            </p>
+            <div className="mt-1.5 font-mono-tabular text-[11px] text-slate-400">
+              {hud.crashReason} · {rank.note}
+            </div>
+          </div>
+
+          {/* 6-Slot Glowing LED Telemetry Strip (including Polizei / Busse!) */}
+          <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-6">
+            <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
+              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">PUNKTE</div>
+              <div className="font-mono-tabular led-amber text-lg font-black">{hud.score}</div>
+            </div>
+            <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
+              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">PIZZEN</div>
+              <div className="font-mono-tabular led-emerald text-lg font-black">
+                {hud.deliveries}
+              </div>
+            </div>
+            <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
+              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">
+                TRINKGELD
+              </div>
+              <div className="font-mono-tabular led-sky text-lg font-black">+{hud.totalTips}</div>
+            </div>
+            <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
+              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">SERIE</div>
+              <div className="font-mono-tabular text-lg font-black text-white">
+                x{hud.bestStreak}
+              </div>
+            </div>
+            <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
+              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">
+                KALT / CRASH
+              </div>
+              <div className="font-mono-tabular text-lg font-black text-orange-300">
+                {hud.coldPizzas} / {hud.crashes}
+              </div>
+            </div>
+            <div
+              className={`border px-2 py-2 text-center ${
+                hud.policeWarnings > 0
+                  ? 'border-red-500/75 bg-red-950/35'
+                  : 'border-slate-700/80 bg-[#080e1c]'
+              }`}
+            >
+              <div className="font-mono-tabular text-[10px] font-bold text-slate-300">
+                POLIZEI
+              </div>
+              <div
+                className={`font-mono-tabular text-lg font-black ${
+                  hud.policeWarnings > 0 ? 'led-red' : 'text-emerald-300'
+                }`}
+              >
+                {hud.policeWarnings > 0 ? `-${hud.policeFines}` : '0/3'}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom 2-Column Arcade Section: C64 3-Letter Highscore Entry + Hall of Fame */}
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col justify-between gap-3">
+              {qualifies && !savedId ? (
+                <div className="border-2 border-amber-400/75 bg-[#101930] p-4">
+                  <div className="font-display text-sm font-black tracking-wider text-amber-300">
+                    NEUER TOP-5 HIGHSCORE!
+                  </div>
+                  <div className="mt-0.5 text-xs text-slate-300">
+                    3-Buchstaben-Kürzel eingeben (Tastatur oder Pfeile):
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-center gap-3">
+                    {[0, 1, 2].map((slot) => (
+                      <div key={slot} className="flex flex-col items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => cycleSlot(slot, 1)}
+                          className="cockpit-switch flex h-7 w-11 items-center justify-center text-slate-200 hover:text-amber-300 cursor-pointer"
+                          aria-label={`Buchstabe ${slot + 1} hoch`}
+                        >
+                          <ChevronUp className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSlot(slot)}
+                          className={`font-mono-tabular flex h-12 w-11 items-center justify-center border-2 text-2xl font-black cursor-pointer ${
+                            activeSlot === slot
+                              ? 'border-amber-400 bg-amber-500/20 led-amber'
+                              : 'border-slate-600 bg-[#080d1a] text-white'
+                          }`}
+                        >
+                          {ALPHABET[letters[slot]]}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => cycleSlot(slot, -1)}
+                          className="cockpit-switch flex h-7 w-11 items-center justify-center text-slate-200 hover:text-amber-300 cursor-pointer"
+                          aria-label={`Buchstabe ${slot + 1} runter`}
+                        >
+                          <ChevronDown className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={commitScore}
+                    className="arcade-btn-primary font-display mt-3.5 w-full py-2.5 text-sm font-black tracking-wider text-slate-950 cursor-pointer"
+                  >
+                    EINTRAGEN ({initialsStr})
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-1 flex-col justify-center border-2 border-slate-700/80 bg-[#0d1426] p-4">
+                  <div className="font-display text-sm font-extrabold text-amber-300">
+                    {savedId ? 'IN DER HALL OF FAME VEREWIGT!' : 'BEREIT FÜR DIE NÄCHSTE SCHICHT?'}
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                    Tipp: Weiche den Flugautos aus — bei einem Rempler jagt dich die Space-Polizei!
+                    Mit einer 3er-Liefer-Serie gewinnst du verlorene Kunden-Sterne zurück.
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={onRestart}
+                className="arcade-btn-primary arcade-skew font-display flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-black tracking-widest text-slate-950 cursor-pointer"
+              >
+                <span className="arcade-unskew flex items-center gap-2">
+                  <RotateCcw className="h-4 w-4" />
+                  <span>NOCHMAL FLIEGEN [ENTER]</span>
+                </span>
+              </button>
+            </div>
+
+            {/* Right: Glowing C64 Arcade Hall of Fame */}
+            <div className="border-2 border-amber-400/50 bg-[#0b1122] p-4">
+              <div className="flex items-center justify-between border-b-2 border-amber-400/30 pb-2">
+                <span className="font-display flex items-center gap-1.5 text-xs font-black tracking-widest text-amber-300">
+                  <Trophy className="h-4 w-4 text-amber-400" />
+                  ARCADE HALL OF FAME
+                </span>
+                <span className="font-mono-tabular text-[10px] font-bold text-sky-300">
+                  TOP 5
+                </span>
+              </div>
+              <div className="mt-2.5 space-y-1.5">
+                {highscores.map((entry, idx) => {
+                  const isJustSaved = savedId !== null && entry.id === savedId;
+                  return (
+                    <div
+                      key={entry.id}
+                      className={`flex items-center justify-between px-2.5 py-1.5 font-mono-tabular text-xs ${
+                        isJustSaved
+                          ? 'border-2 border-amber-400 bg-amber-500/20 text-amber-200'
+                          : idx === 0
+                            ? 'border-l-2 border-amber-400 bg-[#16203a] text-slate-100'
+                            : 'bg-[#10182d] text-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={`w-5 font-black ${
+                            idx === 0
+                              ? 'led-amber'
+                              : idx === 1
+                                ? 'text-slate-200'
+                                : idx === 2
+                                  ? 'text-orange-400'
+                                  : 'text-slate-500'
+                          }`}
+                        >
+                          #{idx + 1}
+                        </span>
+                        <span className="font-black tracking-[0.2em] text-white">
+                          {entry.initials}
+                        </span>
+                        <span className="hidden text-[10px] text-slate-400 sm:inline">
+                          {entry.deliveries} Pizzen
+                        </span>
+                      </div>
+                      <span className="font-black text-amber-300">
+                        {String(entry.score).padStart(5, '0')}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
