@@ -2,49 +2,50 @@ import * as THREE from 'three';
 
 /**
  * Single Source of Truth Art Bible for Space Pizza:
- * "Cassette-Orbital Faceted Low-Poly"
- * Every 3D asset, texture, and radar element draws from this exact palette
- * and unified faceted matte-satin PBR finish.
+ * "Crisp Ceramic-White, Vibrant Pizza-Orange & Cyan-Trimmed Flat-Shaded Low-Poly"
+ * Harmonized directly with the orbital hangar diorama & low-poly upgrade renders.
  */
 export const PALETTE = {
-  // Atmosphere & Space Backdrop
-  spaceZenith: 0x0b1224,
-  spaceHorizon: 0x1c2744,
-  spaceAbyss: 0x070b16,
-  fogColor: 0x131c33,
+  // Deep Crisp Midnight Space Backdrop (no muddy washed-out haze)
+  spaceZenith: 0x060c1a,
+  spaceHorizon: 0x101c33,
+  spaceAbyss: 0x040812,
+  fogColor: 0x091122,
 
-  // 60% Architectural Neutrals
-  ceramicCream: 0xe8e0d2,
-  warmStone: 0xc9bfb0,
-  graphiteSlate: 0x263044,
-  deepHull: 0x192131,
-  alloySteel: 0x5d6d85,
-  basaltRock: 0x3b455c,
+  // 60% Crisp Aerospace Neutrals
+  ceramicCream: 0xf1f5f9, // Clean matte ceramic white (shuttle, pad rims, modular bays)
+  warmStone: 0xcbd5e1, // Cool light grey-white trim
+  graphiteSlate: 0x243148, // Crisp mid-dark slate hull & frames
+  deepHull: 0x131c2d, // Deep charcoal-navy landing deck & undercarriage
+  alloySteel: 0x647692, // Brushed steel trusses, masts, landing gear
+  basaltRock: 0x738198, // Bright flat-shaded low-poly asteroid grey (pops crisply against dark sky!)
 
-  // 30% Brand & Retro-Courier Accents
-  saffronGold: 0xf2a93b,
-  terracottaRed: 0xd94b38,
-  rustCopper: 0xb85a3a,
+  // 30% Signature Space-Pizza Orange & Industrial Accents
+  saffronGold: 0xf97316, // Vibrant Space-Pizza Orange (nosecone, stripes, tailfin, pipes)
+  terracottaRed: 0xea580c, // Deep vibrant burnt-orange / tomato accent
+  rustCopper: 0xd97706, // Warm golden-orange thruster collars & beacons
+  cargoBlue: 0x2b6cb0, // Industrial blue shipping containers (matches hangar dock!)
 
   // 10% Functional Emissive Signals
-  warmWindow: 0xffd57e,
-  ovenAmber: 0xff9f38,
-  mintTeal: 0x38d9a9,
-  skyHolo: 0x5cc8ff,
-  signalCoral: 0xf45b69,
+  warmWindow: 0xfde047, // Bright warm gold window & beacon glow
+  ovenAmber: 0xffa726, // Glowing amber runway strips & corner domes
+  mintTeal: 0x34d399, // Crisp emerald delivery / eco-reactor signal
+  skyHolo: 0x38bdf8, // Electric cyan catwalk trim & orbital ring glow
+  signalCoral: 0xf43f5e, // High-contrast warning / tail-light red
 } as const;
 
 export const PALETTE_HEX = {
-  ceramicCream: '#e8e0d2',
-  graphiteSlate: '#263044',
-  deepHull: '#192131',
-  alloySteel: '#5d6d85',
-  saffronGold: '#f2a93b',
-  terracottaRed: '#d94b38',
-  warmWindow: '#ffd57e',
-  mintTeal: '#38d9a9',
-  skyHolo: '#5cc8ff',
-  signalCoral: '#f45b69',
+  ceramicCream: '#f1f5f9',
+  graphiteSlate: '#243148',
+  deepHull: '#131c2d',
+  alloySteel: '#647692',
+  saffronGold: '#f97316',
+  terracottaRed: '#ea580c',
+  warmWindow: '#fde047',
+  ovenAmber: '#fbbf24',
+  mintTeal: '#34d399',
+  skyHolo: '#38bdf8',
+  signalCoral: '#f43f5e',
 } as const;
 
 export interface SharedMaterials {
@@ -56,10 +57,12 @@ export interface SharedMaterials {
   saffron: THREE.MeshStandardMaterial;
   terracotta: THREE.MeshStandardMaterial;
   copper: THREE.MeshStandardMaterial;
+  cargoBlue: THREE.MeshStandardMaterial;
   canopy: THREE.MeshStandardMaterial;
   windowGlow: THREE.MeshStandardMaterial;
   ovenGlow: THREE.MeshStandardMaterial;
   tealGlow: THREE.MeshStandardMaterial;
+  cyanGlow: THREE.MeshStandardMaterial;
   coralGlow: THREE.MeshStandardMaterial;
   basalt: THREE.MeshStandardMaterial;
   oreCrystal: THREE.MeshStandardMaterial;
@@ -67,107 +70,120 @@ export interface SharedMaterials {
 }
 
 /**
- * Shared faceted low-poly PBR material library so every asset shares identical
- * surface response, facet crispness, and color harmony.
+ * Shared flat-shaded low-poly PBR material library with clean toy-like matte shading
+ * so every 3D polygon facet reads razor-sharp like a Blender low-poly diorama.
  */
 export function createSharedMaterials(): SharedMaterials {
   const ceramic = new THREE.MeshStandardMaterial({
     color: PALETTE.ceramicCream,
-    roughness: 0.7,
-    metalness: 0.08,
+    roughness: 0.62,
+    metalness: 0.04,
     flatShading: true,
   });
   const warmStone = new THREE.MeshStandardMaterial({
     color: PALETTE.warmStone,
-    roughness: 0.76,
-    metalness: 0.06,
+    roughness: 0.68,
+    metalness: 0.05,
     flatShading: true,
   });
   const graphite = new THREE.MeshStandardMaterial({
     color: PALETTE.graphiteSlate,
-    roughness: 0.6,
-    metalness: 0.34,
+    roughness: 0.58,
+    metalness: 0.18,
     flatShading: true,
   });
   const deepHull = new THREE.MeshStandardMaterial({
     color: PALETTE.deepHull,
-    roughness: 0.66,
-    metalness: 0.32,
+    roughness: 0.64,
+    metalness: 0.16,
     flatShading: true,
   });
   const alloy = new THREE.MeshStandardMaterial({
     color: PALETTE.alloySteel,
-    roughness: 0.48,
-    metalness: 0.48,
+    roughness: 0.5,
+    metalness: 0.28,
     flatShading: true,
   });
   const saffron = new THREE.MeshStandardMaterial({
     color: PALETTE.saffronGold,
-    roughness: 0.48,
-    metalness: 0.16,
+    roughness: 0.46,
+    metalness: 0.08,
     flatShading: true,
   });
   const terracotta = new THREE.MeshStandardMaterial({
     color: PALETTE.terracottaRed,
-    roughness: 0.56,
-    metalness: 0.12,
+    roughness: 0.5,
+    metalness: 0.08,
     flatShading: true,
   });
   const copper = new THREE.MeshStandardMaterial({
     color: PALETTE.rustCopper,
     roughness: 0.44,
-    metalness: 0.52,
+    metalness: 0.24,
+    flatShading: true,
+  });
+  const cargoBlue = new THREE.MeshStandardMaterial({
+    color: PALETTE.cargoBlue,
+    roughness: 0.58,
+    metalness: 0.12,
     flatShading: true,
   });
   const canopy = new THREE.MeshStandardMaterial({
-    color: 0x264b68,
-    emissive: 0x163852,
-    emissiveIntensity: 0.38,
-    roughness: 0.24,
-    metalness: 0.35,
+    color: 0x3b729c,
+    emissive: 0x1b4668,
+    emissiveIntensity: 0.45,
+    roughness: 0.22,
+    metalness: 0.22,
     flatShading: true,
   });
   const windowGlow = new THREE.MeshStandardMaterial({
     color: PALETTE.warmWindow,
     emissive: PALETTE.ovenAmber,
-    emissiveIntensity: 0.85,
-    roughness: 0.35,
-    metalness: 0.05,
+    emissiveIntensity: 1.15,
+    roughness: 0.3,
+    metalness: 0.04,
     flatShading: true,
   });
   const ovenGlow = new THREE.MeshStandardMaterial({
     color: PALETTE.ovenAmber,
-    emissive: 0xe86f24,
-    emissiveIntensity: 1.15,
-    roughness: 0.35,
+    emissive: 0xf97316,
+    emissiveIntensity: 1.35,
+    roughness: 0.3,
     flatShading: true,
   });
   const tealGlow = new THREE.MeshStandardMaterial({
     color: PALETTE.mintTeal,
     emissive: PALETTE.mintTeal,
-    emissiveIntensity: 0.78,
-    roughness: 0.32,
+    emissiveIntensity: 1.05,
+    roughness: 0.28,
+    flatShading: true,
+  });
+  const cyanGlow = new THREE.MeshStandardMaterial({
+    color: PALETTE.skyHolo,
+    emissive: PALETTE.skyHolo,
+    emissiveIntensity: 1.25,
+    roughness: 0.24,
     flatShading: true,
   });
   const coralGlow = new THREE.MeshStandardMaterial({
     color: PALETTE.signalCoral,
     emissive: PALETTE.signalCoral,
-    emissiveIntensity: 0.9,
-    roughness: 0.35,
+    emissiveIntensity: 1.65,
+    roughness: 0.28,
     flatShading: true,
   });
   const basalt = new THREE.MeshStandardMaterial({
     color: PALETTE.basaltRock,
-    roughness: 0.84,
-    metalness: 0.14,
+    roughness: 0.78,
+    metalness: 0.06,
     flatShading: true,
   });
   const oreCrystal = new THREE.MeshStandardMaterial({
-    color: PALETTE.saffronGold,
-    emissive: 0xd97706,
-    emissiveIntensity: 0.45,
-    roughness: 0.36,
-    metalness: 0.28,
+    color: PALETTE.warmWindow,
+    emissive: 0xfbbf24,
+    emissiveIntensity: 1.45,
+    roughness: 0.26,
+    metalness: 0.22,
     flatShading: true,
   });
 
@@ -180,10 +196,12 @@ export function createSharedMaterials(): SharedMaterials {
     saffron,
     terracotta,
     copper,
+    cargoBlue,
     canopy,
     windowGlow,
     ovenGlow,
     tealGlow,
+    cyanGlow,
     coralGlow,
     basalt,
     oreCrystal,
@@ -198,10 +216,12 @@ export function createSharedMaterials(): SharedMaterials {
     saffron,
     terracotta,
     copper,
+    cargoBlue,
     canopy,
     windowGlow,
     ovenGlow,
     tealGlow,
+    cyanGlow,
     coralGlow,
     basalt,
     oreCrystal,

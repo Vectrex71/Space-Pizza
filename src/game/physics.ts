@@ -39,6 +39,8 @@ export interface PhysicsEvents {
   timeout: boolean;
   timerUrgent: boolean;
   gearAutoChanged: boolean;
+  garageOrder: boolean;
+  garageRepaired: boolean;
 }
 
 const SHIP_DECK_OFFSET_Y = 1.05; // Distance from ship origin to bottom of landing pads
@@ -101,6 +103,11 @@ export function createInitialWorld(autoGear = true): WorldState {
     police: createInitialPolice(),
     order: createPizzaOrder(1, 1, 0, 0, 0, true, platforms),
     shift: initialShift,
+    garage: {
+      status: 'none',
+      readyAtShiftIndex: 0,
+      visitedThisLanding: false,
+    },
     upgrades: {
       brakeBoost: 0,
       thermoBox: 0,
@@ -145,7 +152,7 @@ export function resetRun(world: WorldState, startImmediately = true): void {
     world.banner = {
       id: nextBannerId++,
       title: `Bestellung #1: ${world.order.pizzaName}`,
-      detail: `Abflug von P1 nach ${target.code} (${target.name})`,
+      detail: `Abflug von BASE nach ${target.code} (${target.name})`,
       bonusText: `${world.order.timeLimit}s Lieferzeit`,
       kind: 'pickup',
       expiresAt: world.elapsed + 4.2,
@@ -173,16 +180,24 @@ export function applyUpgradeAndResume(
   const nextPadId =
     world.order.phase === 'pickup' ? world.order.pickupPadId : world.order.targetPadId;
   const nextPad = getPlatformById(nextPadId, world.platforms);
+  const partReadyNote = world.garage.status === 'ready';
   world.banner = {
     id: nextBannerId++,
-    title: `${world.shift.name} aktiv!`,
-    detail:
-      world.order.phase === 'pickup'
+    title: partReadyNote
+      ? `${world.shift.name} · Ersatzteil in GAR da!`
+      : `${world.shift.name} aktiv!`,
+    detail: partReadyNote
+      ? `Dein Ersatzteil ist eingetroffen — ab zur Orbital-Garage (GAR)!`
+      : world.order.phase === 'pickup'
         ? `Nächste Order: Abholung bei ${nextPad.code} (${nextPad.name})`
         : `Nächste Order: Direkt nach ${nextPad.code} (${nextPad.name})`,
-    bonusText: world.shift.fuelEnabled ? 'Tank voll · 100%' : 'Upgrade installiert',
+    bonusText: partReadyNote
+      ? 'Reparatur 100% bereit'
+      : world.shift.fuelEnabled
+        ? 'Tank voll · 100%'
+        : 'Upgrade installiert',
     kind: 'delivery',
-    expiresAt: world.elapsed + 4.8,
+    expiresAt: world.elapsed + 5.2,
   };
 }
 
@@ -401,7 +416,7 @@ function triggerShipWreck(
         ? `Shuttle zerlegt! (${world.lives} ${world.lives === 1 ? 'Schiff' : 'Schiffe'} übrig)`
         : 'Letztes Shuttle zerstört!',
     detail: reason,
-    bonusText: world.lives > 0 ? 'Ersatz-Shuttle startet auf P1…' : 'Luigi ruft an…',
+    bonusText: world.lives > 0 ? 'Ersatz-Shuttle startet auf BASE…' : 'Luigi ruft an…',
     kind: 'warning',
     expiresAt: world.elapsed + WRECK_DURATION_SEC + 0.4,
   };
@@ -455,9 +470,14 @@ function respawnShipAtPizzeria(world: WorldState, events: PhysicsEvents): void {
   world.police.behavior = 'patrol';
   world.police.chaseTimer = 0;
   world.police.ticketProgress = 0;
+  world.garage = {
+    status: 'none',
+    readyAtShiftIndex: 0,
+    visitedThisLanding: false,
+  };
   world.banner = {
     id: nextBannerId++,
-    title: `Ersatz-Shuttle bereit auf P1!`,
+    title: `Ersatz-Shuttle bereit auf BASE!`,
     detail: `Neue Pizza geladen: ${nextOrder.pizzaName} → ${targetCodes}`,
     bonusText: `${world.lives} ${world.lives === 1 ? 'Schiff' : 'Schiffe'} · ${world.stars}★`,
     kind: 'pickup',
@@ -647,10 +667,12 @@ export function stepWorld(
     timeout: false,
     timerUrgent: false,
     gearAutoChanged: false,
+    garageOrder: false,
+    garageRepaired: false,
   };
 
-  if (world.phase === 'upgrade') {
-    // Pause world physics cleanly while choosing a 5-pizza ship upgrade
+  if (world.phase === 'upgrade' || world.phase === 'paused') {
+    // Freeze world physics & timers cleanly during pause or shift upgrade selection
     world.ship.refueling = false;
     return events;
   }
@@ -794,7 +816,7 @@ export function stepWorld(
     ship.pitch *= Math.exp(-10 * dt);
     ship.roll *= Math.exp(-10 * dt);
 
-    // Refueling on fuel-pump stations (P1 & P6) whenever fuel system is active
+    // Refueling on the dedicated Tankstelle (TANK) platform whenever fuel system is active
     if (world.shift.fuelEnabled && pad.hasFuelPump && ship.fuel < 99.9) {
       const refuelRate = 28 + world.upgrades.fuelSaver * 8;
       ship.fuel = Math.min(100, ship.fuel + refuelRate * dt);
@@ -813,12 +835,72 @@ export function stepWorld(
     if (liftCmd > 0.1 && ship.liftSpool > 0.35) {
       ship.landedPadId = null;
       ship.refueling = false;
+      world.garage.visitedThisLanding = false;
       ship.vy = 2.2;
       ship.y += 0.18;
       if (!world.order.timerStarted && world.order.phase === 'deliver') {
         world.order.timerStarted = true;
       }
     } else {
+      // Handle Orbital-Garage (GAR) mechanic dialogue, spare-part order (1 day = next shift), and repair!
+      if (pad.isGarage) {
+        const g = world.garage;
+        const remPizzas = 5 - (world.deliveries % 5);
+        if (g.status === 'ready') {
+          ship.dockProgress += dt * 1.9;
+          if (ship.dockProgress >= 1) {
+            ship.dockProgress = 0;
+            ship.hull = 100;
+            g.status = 'none';
+            g.readyAtShiftIndex = 0;
+            g.visitedThisLanding = true;
+            events.garageRepaired = true;
+            world.banner = {
+              id: nextBannerId++,
+              title: 'GARAGE: SHUTTLE REPARIERT! 100%',
+              detail: '„Ersatzteil verbaut — fliegt wieder wie am ersten Tag!“',
+              bonusText: 'Rumpf 100%',
+              kind: 'delivery',
+              expiresAt: world.elapsed + 4.4,
+            };
+          }
+        } else if (!g.visitedThisLanding) {
+          g.visitedThisLanding = true;
+          if (g.status === 'ordered') {
+            world.banner = {
+              id: nextBannerId++,
+              title: 'MECHANIKER: TEIL NOCH UNTERWEGS!',
+              detail: `„Ist erst morgen (Schicht ${g.readyAtShiftIndex}) da — halt noch durch!“`,
+              bonusText: `Noch ${remPizzas} ${remPizzas === 1 ? 'Pizza' : 'Pizzen'}`,
+              kind: 'warning',
+              expiresAt: world.elapsed + 4.8,
+            };
+          } else if (ship.hull <= 20) {
+            g.status = 'ordered';
+            g.readyAtShiftIndex = world.shift.index + 1;
+            events.garageOrder = true;
+            world.banner = {
+              id: nextBannerId++,
+              title: 'MECHANIKER: ERSATZTEIL BESTELLT!',
+              detail: '„Nie an Lager! Dauert 1 Tag — komm nächste Schicht wieder!“',
+              bonusText: `Noch ${remPizzas} ${remPizzas === 1 ? 'Pizza' : 'Pizzen'}`,
+              kind: 'pickup',
+              expiresAt: world.elapsed + 5.2,
+            };
+          } else {
+            const damagePct = Math.round(100 - ship.hull);
+            world.banner = {
+              id: nextBannerId++,
+              title: 'MECHANIKER: „NOCH ZU GANZ!“',
+              detail: '„Komm wieder, wenn dein Schiff mindestens 80% kaputt ist!“',
+              bonusText: `Aktuell ${damagePct}% kaputt`,
+              kind: 'warning',
+              expiresAt: world.elapsed + 4.5,
+            };
+          }
+        }
+      }
+
       // Handle pickup or delivery docking progression
       const order = world.order;
       if (order.phase === 'pickup' && pad.id === order.pickupPadId) {
@@ -893,8 +975,7 @@ export function stepWorld(
               recoveredStar = true;
             }
 
-            // Repair hull on clean delivery
-            ship.hull = Math.min(100, ship.hull + 22);
+            // Hull damage persists across deliveries so Orbital-Garage repairs actually matter!
 
             // Dynamic Difficulty scales UP on fast deliveries, eases gently on tight ones
             if (speedRatio > 0.48) {
@@ -909,6 +990,13 @@ export function stepWorld(
             if (isShiftMilestone) {
               const nextShift = getShiftForDeliveries(world.deliveries);
               world.shift = nextShift;
+              // Next day / shift started: any spare part ordered at the Garage has now arrived!
+              if (
+                world.garage.status === 'ordered' &&
+                nextShift.index >= world.garage.readyAtShiftIndex
+              ) {
+                world.garage.status = 'ready';
+              }
               ship.fuel = 100;
               world.pendingUpgrades = pickUpgradeChoices(nextShift.index);
               world.order = createPizzaOrder(
@@ -966,7 +1054,7 @@ export function stepWorld(
             };
           }
         }
-      } else {
+      } else if (!pad.isGarage) {
         ship.dockProgress = 0;
       }
     }
@@ -974,6 +1062,7 @@ export function stepWorld(
     // Airborne Newtonian flight simulation
     ship.dockProgress = 0;
     ship.refueling = false;
+    world.garage.visitedThisLanding = false;
 
     if (!world.order.timerStarted && world.order.phase === 'deliver') {
       world.order.timerStarted = true;
@@ -992,7 +1081,7 @@ export function stepWorld(
         world.banner = {
           id: nextBannerId++,
           title: 'Treibstoff knapp!',
-          detail: 'Tanke auf Plattform P1 oder P6 wieder auf.',
+          detail: 'Flieg zur Tankstelle (TANK)!',
           bonusText: `${Math.round(ship.fuel)}% Tank`,
           kind: 'warning',
           expiresAt: world.elapsed + 3.2,
@@ -1014,9 +1103,30 @@ export function stepWorld(
     ship.vx += (fwdX * netHorizThrust + world.windX) * dt;
     ship.vz += (fwdZ * netHorizThrust + world.windZ) * dt;
 
+    // Upper altitude ceiling: smooth progressive thrust fade & vertical braking (no hard invisible bounce!)
+    const b = world.bounds;
+    const margin = 1.6;
+    const ceilingWarnStart = b.maxY - 10; // y = 32 (clear of highest pad P5 at y = 27)
+    const ceilingHardMax = b.maxY - 1.2; // y = 40.8
+    const ceilingRatio = Math.max(
+      0,
+      Math.min(1, (ship.y - ceilingWarnStart) / (ceilingHardMax - ceilingWarnStart))
+    );
+    const effectiveLiftPower = liftPower * (1 - Math.pow(ceilingRatio, 1.35) * 0.72);
+
     // Apply vertical lift, downward thruster, and shift-scaled gravity
-    const netVertAccel = ship.liftSpool * liftPower - ship.downSpool * downPower - gravity;
+    const netVertAccel = ship.liftSpool * effectiveLiftPower - ship.downSpool * downPower - gravity;
     ship.vy += netVertAccel * dt;
+
+    // Progressive upward vertical braking inside the upper ceiling zone
+    if (ceilingRatio > 0 && ship.vy > 0) {
+      const ceilingBrake = Math.pow(ceilingRatio, 1.45) * 9.5;
+      ship.vy *= Math.exp(-ceilingBrake * dt);
+      const maxClimbAtAlt = Math.max(0, (1 - ceilingRatio) * 14);
+      if (ship.vy > maxClimbAtAlt) {
+        ship.vy += (maxClimbAtAlt - ship.vy) * Math.min(1, dt * 8);
+      }
+    }
 
     // Subtle space drag
     const dragFactor = Math.exp(-linearDrag * dt);
@@ -1043,9 +1153,7 @@ export function stepWorld(
     ship.pitch += (targetPitch - ship.pitch) * Math.min(1, dt * 6);
     ship.roll += (targetRoll - ship.roll) * Math.min(1, dt * 6);
 
-    // Arena soft-barrier rebounds
-    const b = world.bounds;
-    const margin = 1.6;
+    // Arena horizontal soft-barrier rebounds
     if (ship.x < b.minX + margin) {
       ship.x = b.minX + margin;
       ship.vx = Math.abs(ship.vx) * 0.45;
@@ -1060,16 +1168,17 @@ export function stepWorld(
       ship.z = b.maxZ - margin;
       ship.vz = -Math.abs(ship.vz) * 0.45;
     }
-    if (ship.y > b.maxY - margin) {
-      ship.y = b.maxY - margin;
-      ship.vy = -Math.abs(ship.vy) * 0.35;
+    // Soft altitude cap: stop upward climb cleanly without bouncing off an invisible wall
+    if (ship.y >= ceilingHardMax) {
+      ship.y = ceilingHardMax;
+      if (ship.vy > 0) ship.vy = 0;
     }
     if (ship.y < b.minY) {
       triggerShipWreck(
         world,
         outOfFuel
-          ? 'Treibstoff leer! Tanke rechtzeitig auf P1 oder P6.'
-          : 'Im tiefen Orbit abgesunken — zu wenig Gegenschub!',
+          ? 'Treibstoff leer — ins rote Gefahrenfeld gestürzt!'
+          : 'Ins rote Gefahrenfeld am Sektorboden gestürzt!',
         events
       );
       return events;
@@ -1478,11 +1587,28 @@ export function stepWorld(
 }
 
 export function buildHudSnapshot(world: WorldState): HudSnapshot {
-  const { ship } = world;
+  const { ship, bounds } = world;
   const speedH = Math.hypot(ship.vx, ship.vz);
   const speedTotal = Math.hypot(speedH, ship.vy);
   const diff = getDifficultyTier(world.difficulty);
   const remToShift = 5 - (world.deliveries % 5);
+
+  const ceilingWarnStart = bounds.maxY - 10;
+  const ceilingHardMax = bounds.maxY - 1.2;
+  const ceilingDanger =
+    world.phase === 'playing'
+      ? Math.max(
+          0,
+          Math.min(1, (ship.y - ceilingWarnStart) / (ceilingHardMax - ceilingWarnStart))
+        )
+      : 0;
+
+  const floorWarnStart = 3.2; // Below BASE deck (y=4) so normal landings never trigger
+  const floorDanger =
+    world.phase === 'playing' && ship.landedPadId === null
+      ? Math.max(0, Math.min(1, (floorWarnStart - ship.y) / (floorWarnStart - bounds.minY)))
+      : 0;
+
   return {
     phase: world.phase,
     score: world.score,
@@ -1528,5 +1654,9 @@ export function buildHudSnapshot(world: WorldState): HudSnapshot {
     banner: world.banner ? { ...world.banner } : null,
     safeLandingSpeed:
       Math.abs(ship.vy) <= SAFE_LANDING_VY && speedH <= SAFE_LANDING_H_SPEED,
+    ceilingDanger,
+    floorDanger,
+    garageStatus: world.garage.status,
+    garageReadyShift: world.garage.readyAtShiftIndex,
   };
 }

@@ -4,19 +4,19 @@ import {
   ChevronUp,
   Flame,
   Fuel,
+  Home,
   Moon,
   Play,
   RotateCcw,
   ShieldAlert,
   Trophy,
   Wind,
-  Wrench,
 } from 'lucide-react';
-import hangarBannerImg from '../assets/images/hangar_shift_banner_1796153040958.jpg';
-import ecoReactorImg from '../assets/images/upgrade_eco_reactor_1796153041106.jpg';
-import thermoBoxImg from '../assets/images/upgrade_thermo_box_1796153038482.jpg';
-import titanHullImg from '../assets/images/upgrade_titan_hull_1796153039297.jpg';
-import turboThrustersImg from '../assets/images/upgrade_turbo_thrusters_1796153038892.jpg';
+import hangarBannerImg from '../assets/images/lowpoly_hangar_banner_1796154844428.jpg';
+import ecoReactorImg from '../assets/images/lowpoly_eco_reactor_1796154842884.jpg';
+import thermoBoxImg from '../assets/images/lowpoly_thermo_box_1796154840270.jpg';
+import titanHullImg from '../assets/images/lowpoly_titan_hull_1796154840215.jpg';
+import turboThrustersImg from '../assets/images/lowpoly_turbo_thrusters_1796154839954.jpg';
 import {
   getCourierRank,
   getLuigiVerdict,
@@ -110,18 +110,6 @@ export function ArcadeTitleOverlay({
             <div className="h-full w-1/5 bg-orange-500" />
             <div className="h-full w-1/5 bg-red-500" />
           </div>
-
-          <div className="mt-2.5 flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] font-bold tracking-wider">
-            <span className="bg-[#080f1f]/90 px-2 py-0.5 border border-amber-400/50 text-amber-200">
-              3 SHUTTLES
-            </span>
-            <span className="bg-[#080f1f]/90 px-2 py-0.5 border border-emerald-400/50 text-emerald-300">
-              5★ KUNDENWERTUNG
-            </span>
-            <span className="bg-[#080f1f]/90 px-2 py-0.5 border border-sky-400/50 text-sky-300">
-              SKY-TRAFFIC &amp; SPACE-POLIZEI
-            </span>
-          </div>
         </div>
 
         {/* Classic Top-Right Arcade Cabinet Highscore Bezel */}
@@ -176,7 +164,7 @@ export function ArcadeTitleOverlay({
       <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3 pb-1">
         <div className="arcade-skew border-2 border-emerald-400/70 bg-[#071512]/90 px-4 py-1 shadow-[0_3px_0_#020617]">
           <span className="arcade-unskew block font-mono-tabular text-xs font-extrabold tracking-wider text-emerald-300">
-            ERSTER AUFTRAG: {pickupPad.code} → {deliveryPad.code} · {hud.order.timeLimit}s LIEFERZEIT
+            AUFTRAG #1: {pickupPad.code} → {deliveryPad.code} · {hud.order.timeLimit}s
           </span>
         </div>
 
@@ -232,7 +220,7 @@ export function ArcadeTitleOverlay({
           </div>
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="arcade-keycap">C</span>
-            <span className="font-mono-tabular text-[11px] font-bold">KRAN-COCKPIT</span>
+            <span className="font-mono-tabular text-[11px] font-bold">COCKPIT</span>
           </div>
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="arcade-keycap">F</span>
@@ -247,9 +235,14 @@ export function ArcadeTitleOverlay({
 interface UpgradeOverlayProps {
   hud: HudSnapshot;
   onPickUpgrade: (id: UpgradeOption['id']) => void;
+  onReturnToMenu: () => void;
 }
 
-export function ArcadeUpgradeOverlay({ hud, onPickUpgrade }: UpgradeOverlayProps) {
+export function ArcadeUpgradeOverlay({
+  hud,
+  onPickUpgrade,
+  onReturnToMenu,
+}: UpgradeOverlayProps) {
   const shiftBadges: { label: string; tone: string; icon: 'grav' | 'fuel' | 'wind' | 'night' }[] = [
     {
       label: `GRAVITATION ${Math.round(hud.shift.gravityMult * 100)}%`,
@@ -259,8 +252,8 @@ export function ArcadeUpgradeOverlay({ hud, onPickUpgrade }: UpgradeOverlayProps
   ];
   if (hud.shift.fuelEnabled) {
     shiftBadges.push({
-      label: 'TANK-MODUS P1 & P6',
-      tone: 'border-amber-400/60 bg-amber-950/80 text-amber-200',
+      label: 'TANKSTELLE AKTIV',
+      tone: 'border-sky-400/65 bg-sky-950/80 text-sky-200',
       icon: 'fuel',
     });
   }
@@ -299,13 +292,17 @@ export function ArcadeUpgradeOverlay({ hud, onPickUpgrade }: UpgradeOverlayProps
           <div className="absolute inset-x-4 top-3 flex items-center justify-between gap-2 sm:inset-x-6">
             <div className="arcade-skew bg-emerald-400 px-3 py-0.5 shadow-[0_3px_0_#064e3b]">
               <span className="arcade-unskew block font-mono-tabular text-[11px] font-black tracking-[0.18em] text-slate-950">
-                {hud.deliveries} PIZZEN GELIEFERT · BOXENSTOPP!
+                {hud.deliveries} PIZZEN · BOXENSTOPP
               </span>
             </div>
-            <div className="hidden items-center gap-1.5 border border-amber-400/50 bg-[#070d1b]/90 px-2.5 py-1 font-mono-tabular text-[10px] font-bold text-slate-200 sm:flex">
-              <Wrench className="h-3.5 w-3.5 text-amber-400" />
-              <span>ORBITAL-WERKSTATT</span>
-            </div>
+            <button
+              type="button"
+              onClick={onReturnToMenu}
+              className="cockpit-switch flex items-center gap-1.5 px-2.5 py-1 font-mono-tabular text-[10px] font-extrabold text-slate-200 hover:text-amber-300 cursor-pointer"
+            >
+              <Home className="h-3 w-3" />
+              <span>MENÜ [ESC]</span>
+            </button>
           </div>
 
           {/* Bottom-Left Shift Title + Condition Chips over Scrim */}
@@ -333,28 +330,18 @@ export function ArcadeUpgradeOverlay({ hud, onPickUpgrade }: UpgradeOverlayProps
               </div>
             </div>
 
-            <div className="hidden items-center gap-1.5 border border-slate-600/80 bg-[#070d1b]/92 px-2.5 py-1 font-mono-tabular text-[11px] font-bold text-slate-200 sm:flex">
+            <div className="hidden items-center gap-1 border border-slate-600/80 bg-[#070d1b]/92 px-2 py-1 sm:flex">
               <span className="arcade-keycap">1</span>
               <span className="arcade-keycap">2</span>
               <span className="arcade-keycap">3</span>
-              <span className="ml-1 text-[10px] text-amber-300">ODER KLICK</span>
             </div>
           </div>
         </div>
 
-        {/* Hangar Briefing + 3 Illustrated Upgrade Module Cards */}
+        {/* 3 Illustrated Upgrade Module Cards */}
         <div className="p-4 sm:p-5">
-          <div className="border-l-4 border-amber-400 bg-[#0e172c]/90 px-3.5 py-2 font-mono-tabular text-xs leading-relaxed text-slate-200 sm:text-sm">
-            {hud.shift.summary}
-          </div>
-
-          <div className="mt-4 flex items-center justify-between">
-            <span className="font-display text-xs font-black tracking-[0.2em] text-amber-300 sm:text-sm">
-              WÄHLE 1 SCHIFFS-MODUL FÜR DIE NÄCHSTE SCHICHT:
-            </span>
-            <span className="font-mono-tabular text-[10px] font-bold text-slate-400">
-              KOSTENLOSER EINBAU
-            </span>
+          <div className="font-display text-xs font-black tracking-[0.2em] text-amber-300 sm:text-sm">
+            MODUL WÄHLEN
           </div>
 
           <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-3">
@@ -411,7 +398,7 @@ export function ArcadeUpgradeOverlay({ hud, onPickUpgrade }: UpgradeOverlayProps
                     </div>
 
                     <div className="mt-3 border-t border-white/10 pt-2 text-center font-display text-[11px] font-black tracking-[0.18em] text-amber-400 group-hover:text-amber-200">
-                      ▶ MODUL EINBAUEN
+                      ▶ EINBAUEN
                     </div>
                   </div>
                 </button>
@@ -429,6 +416,7 @@ interface GameOverOverlayProps {
   highscores: HighscoreEntry[];
   onSaveHighscore: (initials: string, rankTitle: string) => string;
   onRestart: () => void;
+  onReturnToMenu: () => void;
 }
 
 export function ArcadeGameOverOverlay({
@@ -436,6 +424,7 @@ export function ArcadeGameOverOverlay({
   highscores,
   onSaveHighscore,
   onRestart,
+  onReturnToMenu,
 }: GameOverOverlayProps) {
   const qualifies = isTop5Score(hud.score, highscores);
   const rank = getCourierRank(hud.score, hud.deliveries);
@@ -529,25 +518,31 @@ export function ArcadeGameOverOverlay({
 
         <div className="p-4 sm:p-6">
           {/* Arcade Game Over Marquee Header */}
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b-2 border-red-500/35 pb-3">
-            <div>
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b-2 border-red-500/35 pb-3 sm:flex-nowrap">
+            <div className="min-w-0">
               <div className="font-mono-tabular text-xs font-extrabold tracking-[0.18em] text-red-400">
                 {causeBanner}
               </div>
               <h2
-                className="font-display arcade-skew mt-1 text-3xl font-black italic tracking-wider text-white sm:text-4xl"
+                className="font-display arcade-skew mt-1 whitespace-nowrap text-3xl font-black italic leading-none tracking-wider text-white sm:text-4xl"
                 style={{ textShadow: '0 3px 0 #7f1d1d, 0 0 22px rgba(239, 68, 68, 0.5)' }}
               >
-                GAME OVER · <span className="text-red-400">{verdict.headline}</span>
+                GAME OVER
               </h2>
+              <div
+                className="font-display arcade-skew mt-1.5 whitespace-nowrap text-lg font-black italic leading-tight tracking-wider text-red-400 sm:text-2xl"
+                style={{ textShadow: '0 2px 0 #7f1d1d, 0 0 18px rgba(239, 68, 68, 0.45)' }}
+              >
+                {verdict.headline}
+              </div>
             </div>
 
-            <div className="border-2 border-slate-700 bg-[#0b1224] px-3 py-1.5 text-right">
+            <div className="shrink-0 border-2 border-slate-700 bg-[#0b1224] px-3 py-1.5 text-right">
               <div className="font-mono-tabular text-[10px] font-bold tracking-widest text-slate-400">
                 KURIER-RANG
               </div>
               <div
-                className="font-display text-sm font-black tracking-wider sm:text-base"
+                className="font-display whitespace-nowrap text-sm font-black tracking-wider sm:text-base"
                 style={{ color: rank.badgeColor }}
               >
                 {rank.title}
@@ -555,25 +550,20 @@ export function ArcadeGameOverOverlay({
             </div>
           </div>
 
-          {/* Luigi's Vesuvio Funk-Abrechnung Terminal */}
-          <div className="mt-4 border-2 border-amber-400/55 bg-[#12192b] px-4 py-3 shadow-[inset_0_0_18px_rgba(245,158,11,0.08)]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono-tabular text-[10px] font-extrabold tracking-[0.2em] text-amber-400">
-                LUIGIS PIZZERIA-ABRECHNUNG · VESUVIO FUNK
+          {/* Compact Single-Line Luigi Verdict Strip */}
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-l-4 border-amber-400 bg-[#12192b]/90 px-3.5 py-2">
+            <p className="text-xs font-semibold text-amber-50 sm:text-sm">
+              <span className="mr-1.5 font-mono-tabular text-[11px] font-extrabold text-amber-400">
+                LUIGI:
               </span>
-              {hud.policeWarnings > 0 && (
-                <span className="flex items-center gap-1 bg-red-500/20 border border-red-400/60 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold text-red-300">
-                  <ShieldAlert className="h-3 w-3" />
-                  POLIZEI-BUSSE: -{hud.policeFines} Cr ({hud.policeWarnings}/{hud.maxPoliceWarnings})
-                </span>
-              )}
-            </div>
-            <p className="mt-1.5 text-sm font-medium leading-relaxed text-amber-50">
               {verdict.quote}
             </p>
-            <div className="mt-1.5 font-mono-tabular text-[11px] text-slate-400">
-              {hud.crashReason} · {rank.note}
-            </div>
+            {hud.policeWarnings > 0 && (
+              <span className="flex items-center gap-1 bg-red-500/20 border border-red-400/60 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold text-red-300 shrink-0">
+                <ShieldAlert className="h-3 w-3" />
+                -{hud.policeFines} Cr ({hud.policeWarnings}/{hud.maxPoliceWarnings})
+              </span>
+            )}
           </div>
 
           {/* 6-Slot Glowing LED Telemetry Strip (including Polizei / Busse!) */}
@@ -632,12 +622,14 @@ export function ArcadeGameOverOverlay({
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col justify-between gap-3">
               {qualifies && !savedId ? (
-                <div className="border-2 border-amber-400/75 bg-[#101930] p-4">
-                  <div className="font-display text-sm font-black tracking-wider text-amber-300">
-                    NEUER TOP-5 HIGHSCORE!
-                  </div>
-                  <div className="mt-0.5 text-xs text-slate-300">
-                    3-Buchstaben-Kürzel eingeben (Tastatur oder Pfeile):
+                <div className="border-2 border-amber-400/75 bg-[#101930] p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-display text-sm font-black tracking-wider text-amber-300">
+                      NEUER TOP-5 HIGHSCORE!
+                    </span>
+                    <span className="font-mono-tabular text-[10px] font-bold text-slate-400">
+                      KÜRZEL
+                    </span>
                   </div>
 
                   <div className="mt-3 flex items-center justify-center gap-3">
@@ -677,33 +669,42 @@ export function ArcadeGameOverOverlay({
                   <button
                     type="button"
                     onClick={commitScore}
-                    className="arcade-btn-primary font-display mt-3.5 w-full py-2.5 text-sm font-black tracking-wider text-slate-950 cursor-pointer"
+                    className="arcade-btn-primary font-display mt-3 w-full py-2 text-sm font-black tracking-wider text-slate-950 cursor-pointer"
                   >
                     EINTRAGEN ({initialsStr})
                   </button>
                 </div>
               ) : (
-                <div className="flex flex-1 flex-col justify-center border-2 border-slate-700/80 bg-[#0d1426] p-4">
-                  <div className="font-display text-sm font-extrabold text-amber-300">
-                    {savedId ? 'IN DER HALL OF FAME VEREWIGT!' : 'BEREIT FÜR DIE NÄCHSTE SCHICHT?'}
+                savedId && (
+                  <div className="border-2 border-emerald-400/60 bg-emerald-950/30 px-3.5 py-2.5 text-center font-display text-xs font-black tracking-wider text-emerald-300">
+                    ★ HIGHSCORE GESPEICHERT!
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                    Tipp: Weiche den Flugautos aus — bei einem Rempler jagt dich die Space-Polizei!
-                    Mit einer 3er-Liefer-Serie gewinnst du verlorene Kunden-Sterne zurück.
-                  </p>
-                </div>
+                )
               )}
 
-              <button
-                type="button"
-                onClick={onRestart}
-                className="arcade-btn-primary arcade-skew font-display flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-black tracking-widest text-slate-950 cursor-pointer"
-              >
-                <span className="arcade-unskew flex items-center gap-2">
-                  <RotateCcw className="h-4 w-4" />
-                  <span>NOCHMAL FLIEGEN [ENTER]</span>
-                </span>
-              </button>
+              <div className="mt-auto flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={onRestart}
+                  className="arcade-btn-primary arcade-skew font-display flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-black tracking-widest text-slate-950 cursor-pointer"
+                >
+                  <span className="arcade-unskew flex items-center gap-2">
+                    <RotateCcw className="h-4 w-4" />
+                    <span>NOCHMAL [ENTER]</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onReturnToMenu}
+                  className="cockpit-switch arcade-skew font-display flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-extrabold tracking-widest text-slate-200 hover:text-amber-300 cursor-pointer"
+                >
+                  <span className="arcade-unskew flex items-center gap-2">
+                    <Home className="h-3.5 w-3.5" />
+                    <span>HAUPTMENÜ [ESC]</span>
+                  </span>
+                </button>
+              </div>
             </div>
 
             {/* Right: Glowing C64 Arcade Hall of Fame */}
@@ -760,6 +761,83 @@ export function ArcadeGameOverOverlay({
                 })}
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface PauseOverlayProps {
+  hud: HudSnapshot;
+  onResume: () => void;
+  onRestart: () => void;
+  onReturnToMenu: () => void;
+}
+
+export function ArcadePauseOverlay({
+  hud,
+  onResume,
+  onRestart,
+  onReturnToMenu,
+}: PauseOverlayProps) {
+  return (
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#040710]/72 backdrop-blur-[3px] p-4">
+      <div className="arcade-frame arcade-scanlines hud-corners w-full max-w-sm overflow-hidden">
+        <div className="arcade-hazard-amber h-2.5 w-full" />
+        <div className="p-5 text-center">
+          <h2
+            className="font-display arcade-skew text-4xl font-black italic tracking-widest text-white"
+            style={{ textShadow: '0 3px 0 #b45309, 0 0 22px rgba(251, 191, 36, 0.45)' }}
+          >
+            PAUSE
+          </h2>
+
+          <div className="mt-3 flex items-center justify-center gap-4 border-y border-white/10 py-2 font-mono-tabular text-xs font-bold text-slate-300">
+            <span>
+              SCORE <strong className="led-amber">{hud.score}</strong>
+            </span>
+            <span className="text-slate-600">|</span>
+            <span>
+              PIZZEN <strong className="led-emerald">{hud.deliveries}</strong>
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="text-sky-300">{hud.shift.shortName.toUpperCase()}</span>
+          </div>
+
+          <div className="mt-4 flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={onResume}
+              className="arcade-btn-primary arcade-skew font-display flex items-center justify-center gap-2 px-6 py-3 text-sm font-black tracking-widest text-slate-950 cursor-pointer"
+            >
+              <span className="arcade-unskew flex items-center gap-2">
+                <Play className="h-4 w-4 fill-current" />
+                <span>WEITER [ESC / P]</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onRestart}
+              className="cockpit-switch arcade-skew font-display flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-extrabold tracking-widest text-slate-200 hover:text-amber-300 cursor-pointer"
+            >
+              <span className="arcade-unskew flex items-center gap-2">
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>NEU STARTEN [R]</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onReturnToMenu}
+              className="cockpit-switch arcade-skew font-display flex items-center justify-center gap-2 px-6 py-2.5 text-xs font-extrabold tracking-widest text-slate-200 hover:text-amber-300 cursor-pointer"
+            >
+              <span className="arcade-unskew flex items-center gap-2">
+                <Home className="h-3.5 w-3.5" />
+                <span>HAUPTMENÜ</span>
+              </span>
+            </button>
           </div>
         </div>
       </div>

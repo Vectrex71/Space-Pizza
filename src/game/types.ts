@@ -4,7 +4,7 @@ export type ViewMode = '3d-pip' | 'split' | '2d-retro';
 
 export type CameraMode = 'chase' | 'cockpit';
 
-export type GamePhase = 'title' | 'playing' | 'upgrade' | 'wrecked' | 'gameover';
+export type GamePhase = 'title' | 'playing' | 'paused' | 'upgrade' | 'wrecked' | 'gameover';
 
 export type GameOverCause = 'none' | 'fired' | 'fleet_destroyed';
 
@@ -28,12 +28,24 @@ export interface PlatformDef {
   baseZ: number;
   radius: number;
   isPizzeria?: boolean;
+  isFuelStation?: boolean;
+  isGarage?: boolean;
   hasFuelPump?: boolean;
   moveAxis?: 'x' | 'y';
   moveAmp?: number;
   moveSpeed?: number;
   movePhase?: number;
   accentColor: string;
+}
+
+export type GarageStatus = 'none' | 'ordered' | 'ready';
+
+export interface GarageState {
+  status: GarageStatus;
+  /** Shift index when the ordered spare part arrives (next shift = +1) */
+  readyAtShiftIndex: number;
+  /** Guard so mechanic dialogue triggers once per landing on GAR */
+  visitedThisLanding: boolean;
 }
 
 export type ObstacleKind = 'drone' | 'asteroid' | 'arch';
@@ -243,6 +255,12 @@ export interface HudSnapshot {
   crashReason: string;
   banner: DeliveryBanner | null;
   safeLandingSpeed: boolean;
+  /** 0..1 proximity to upper flight ceiling (drives progressive red top-screen glow) */
+  ceilingDanger: number;
+  /** 0..1 proximity to lower lethal red energy grid floor */
+  floorDanger: number;
+  garageStatus: GarageStatus;
+  garageReadyShift: number;
 }
 
 export interface WorldState {
@@ -256,6 +274,7 @@ export interface WorldState {
   police: PoliceState;
   order: PizzaOrder;
   shift: ShiftConfig;
+  garage: GarageState;
   upgrades: ShipUpgrades;
   pendingUpgrades: UpgradeOption[];
   windX: number;

@@ -19,7 +19,7 @@ export const WORLD_BOUNDS = {
 export const PLATFORMS: PlatformDef[] = [
   {
     id: 1,
-    code: 'P1',
+    code: 'BASE',
     name: 'Pizzeria Vesuvio',
     x: 0,
     y: 4,
@@ -29,8 +29,20 @@ export const PLATFORMS: PlatformDef[] = [
     baseZ: 28,
     radius: 5.2,
     isPizzeria: true,
-    hasFuelPump: true,
     accentColor: '#f2a93b',
+  },
+  {
+    id: 7,
+    code: 'P1',
+    name: 'Kometen-Terrasse',
+    x: -25,
+    y: 8,
+    z: 25,
+    baseX: -25,
+    baseY: 8,
+    baseZ: 25,
+    radius: 4.5,
+    accentColor: '#fb923c',
   },
   {
     id: 2,
@@ -103,8 +115,36 @@ export const PLATFORMS: PlatformDef[] = [
     baseY: 7,
     baseZ: -10,
     radius: 4.6,
-    hasFuelPump: true,
     accentColor: '#5cc8ff',
+  },
+  {
+    id: 8,
+    code: 'TANK',
+    name: 'Tankstelle',
+    x: 27,
+    y: 9,
+    z: 24,
+    baseX: 27,
+    baseY: 9,
+    baseZ: 24,
+    radius: 4.8,
+    isFuelStation: true,
+    hasFuelPump: true,
+    accentColor: '#ef4444',
+  },
+  {
+    id: 9,
+    code: 'GAR',
+    name: 'Orbital-Garage',
+    x: 32,
+    y: 11,
+    z: -13,
+    baseX: 32,
+    baseY: 11,
+    baseZ: -13,
+    radius: 4.8,
+    isGarage: true,
+    accentColor: '#38bdf8',
   },
 ];
 
@@ -155,7 +195,7 @@ export function createInitialTraffic(): TrafficVehicleState[] {
     dir: 1 | -1;
     speed: number;
   }> = [
-    // Lane 1 (South-Mid Eastbound, y = 11.5, z = 16.5) — clear of P1 (z=28) & P2/P3 (z=4..6)
+    // Lane 1 (South-Mid Eastbound, y = 11.5, z = 16.5) — clear of BASE/P1 (z=25..28) & P2/P3 (z=4..6)
     { id: 'car-1', style: 'cab', colorHex: 0xf2b138, x: -38, y: 11.5, z: 16.5, axis: 'x', dir: 1, speed: 9.2 },
     { id: 'car-2', style: 'sedan', colorHex: 0xd94b38, x: -4, y: 11.5, z: 16.5, axis: 'x', dir: 1, speed: 9.2 },
     { id: 'car-3', style: 'van', colorHex: 0xe8e0d2, x: 30, y: 11.5, z: 16.5, axis: 'x', dir: 1, speed: 9.2 },
@@ -370,11 +410,17 @@ export function getPlatformHouseTransform(p: PlatformDef): {
   const houseAngle =
     p.id === 1
       ? 0
-      : p.id === 2
-        ? -Math.PI * 0.72
-        : p.id === 3
-          ? -Math.PI * 0.28
-          : -Math.PI * 0.5;
+      : p.id === 7
+        ? Math.PI * 0.78
+        : p.id === 8
+          ? Math.PI * 0.22
+          : p.id === 9
+            ? -Math.PI * 0.16
+            : p.id === 2
+              ? -Math.PI * 0.72
+              : p.id === 3
+                ? -Math.PI * 0.28
+                : -Math.PI * 0.5;
   const localX = Math.cos(houseAngle) * (p.radius + 1.45);
   const localZ = Math.sin(houseAngle) * (p.radius + 1.45);
   const rotY = Math.atan2(-localX, -localZ);
@@ -411,10 +457,10 @@ export function createPizzaOrder(
   const baseName = PIZZA_MENU[(orderNumber - 1) % PIZZA_MENU.length];
   const thermoMult = 1 + thermoBoxLevel * 0.2;
 
-  // Order 1 starts loaded at Pizzeria Vesuvio (Pad 1) to an approachable nearby pad
+  // Order 1 starts loaded at Pizzeria Vesuvio (BASE) to nearby platform P1
   if (alreadyLoadedOnStart) {
     const pickup = getPlatformById(1, platformsList);
-    const target = getPlatformById(2, platformsList);
+    const target = getPlatformById(7, platformsList);
     const dist = distanceBetweenPads(pickup, target);
     const climb = Math.max(0, target.y - pickup.y);
     const timeLimit = Math.round((14 + dist * 0.56 + climb * 0.45) * thermoMult);
@@ -448,6 +494,9 @@ export function createPizzaOrder(
       ? 'Familien-Calzone (Fragil)'
       : baseName;
 
+  // Exclude dedicated Tankstelle & Garage from pizza pickup & delivery pools
+  const servicePads = platformsList.filter((p) => !p.isFuelStation && !p.isGarage);
+
   // Choose pickup pad
   let pickupPadId = 1;
   let phase: 'pickup' | 'deliver' = 'pickup';
@@ -455,7 +504,7 @@ export function createPizzaOrder(
     pickupPadId = 1;
     phase = 'deliver';
   } else {
-    const otherPads = platformsList.filter((p) => p.id !== currentPadId);
+    const otherPads = servicePads.filter((p) => p.id !== currentPadId);
     pickupPadId =
       Math.random() < 0.55
         ? 1
@@ -464,7 +513,7 @@ export function createPizzaOrder(
   }
 
   const pickup = getPlatformById(pickupPadId, platformsList);
-  const targetCandidates = platformsList.filter((p) => p.id !== pickupPadId);
+  const targetCandidates = servicePads.filter((p) => p.id !== pickupPadId);
   targetCandidates.sort((a, b) => {
     const da = distanceBetweenPads(pickup, a);
     const db = distanceBetweenPads(pickup, b);

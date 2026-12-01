@@ -3,15 +3,19 @@ import {
   ChevronDown,
   Eye,
   Gamepad2,
+  Home,
   Music,
+  Pause,
   RotateCcw,
   ShieldAlert,
   Star,
   Volume2,
   VolumeX,
+  Wrench,
 } from 'lucide-react';
 import {
   ArcadeGameOverOverlay,
+  ArcadePauseOverlay,
   ArcadeTitleOverlay,
   ArcadeUpgradeOverlay,
 } from './components/ArcadeOverlays';
@@ -161,6 +165,28 @@ export default function App() {
     setHud(buildHudSnapshot(worldRef.current));
   }, [unlockAudio]);
 
+  const handleReturnToMenu = useCallback(() => {
+    inputRef.current = { ...INITIAL_INPUT };
+    lookDownRef.current = false;
+    setLookDownActive(false);
+    resetRun(worldRef.current, false);
+    setHud(buildHudSnapshot(worldRef.current));
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    const w = worldRef.current;
+    if (w.phase === 'playing') {
+      inputRef.current = { ...INITIAL_INPUT };
+      lookDownRef.current = false;
+      setLookDownActive(false);
+      w.phase = 'paused';
+      setHud(buildHudSnapshot(w));
+    } else if (w.phase === 'paused') {
+      w.phase = 'playing';
+      setHud(buildHudSnapshot(w));
+    }
+  }, []);
+
   const handlePickUpgrade = useCallback(
     (upgradeId: UpgradeOption['id']) => {
       unlockAudio();
@@ -212,7 +238,7 @@ export default function App() {
   // Keyboard bindings
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat && (e.code === 'KeyH' || e.code === 'KeyC')) {
+      if (e.repeat && (e.code === 'KeyH' || e.code === 'KeyC' || e.code === 'KeyP' || e.code === 'Escape')) {
         return;
       }
 
@@ -296,14 +322,29 @@ export default function App() {
             setDockCollapsed((prev) => !prev);
           }
           break;
+        case 'KeyP':
+          if (worldRef.current.phase === 'playing' || worldRef.current.phase === 'paused') {
+            e.preventDefault();
+            handleTogglePause();
+          }
+          break;
         case 'KeyR':
-          if (worldRef.current.phase === 'playing') {
+          if (worldRef.current.phase === 'playing' || worldRef.current.phase === 'paused') {
             handleStartOrReset();
           }
           break;
         case 'Enter':
           if (worldRef.current.phase === 'title' || worldRef.current.phase === 'gameover') {
             handleStartOrReset();
+          }
+          break;
+        case 'Escape':
+          if (worldRef.current.phase === 'playing' || worldRef.current.phase === 'paused') {
+            e.preventDefault();
+            handleTogglePause();
+          } else if (worldRef.current.phase !== 'title') {
+            e.preventDefault();
+            handleReturnToMenu();
           }
           break;
         default:
@@ -362,7 +403,14 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [handlePickUpgrade, handleStartOrReset, handleToggleCamera, unlockAudio]);
+  }, [
+    handlePickUpgrade,
+    handleReturnToMenu,
+    handleStartOrReset,
+    handleToggleCamera,
+    handleTogglePause,
+    unlockAudio,
+  ]);
 
   // Mount Three.js scene & drive synchronized 3D + radar + physics game loop
   useEffect(() => {
@@ -464,6 +512,8 @@ export default function App() {
         if (events.timerUrgent) audio.playTimerWarning(now);
         if (events.carBumped) audio.playCarHorn();
         if (events.policeTicket) audio.playPoliceTicket();
+        if (events.garageOrder) audio.playPickupChime();
+        if (events.garageRepaired) audio.playUpgradeChime();
         if (world.phase === 'playing' && world.police.behavior === 'chasing') {
           audio.playPoliceSirenPulse(now);
         }
@@ -490,6 +540,8 @@ export default function App() {
         events.gameOver ||
         events.carBumped ||
         events.policeTicket ||
+        events.garageOrder ||
+        events.garageRepaired ||
         events.bumpSeverity > 0 ||
         events.gearAutoChanged;
 
@@ -542,7 +594,8 @@ export default function App() {
     hud.order.timeRemaining <= 14 &&
     !timerCritical;
 
-  const showInGameHud = hud.phase === 'playing' || hud.phase === 'wrecked';
+  const showInGameHud =
+    hud.phase === 'playing' || hud.phase === 'paused' || hud.phase === 'wrecked';
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#090c14] text-slate-100 select-none">
@@ -580,6 +633,46 @@ export default function App() {
       {/* ===================================================================== */}
       {showInGameHud && (
         <>
+          {/* UPPER ALTITUDE CEILING WARNING: Top of screen glows progressively redder as climb brakes to a halt */}
+          {hud.ceilingDanger > 0.01 && (
+            <div
+              className="pointer-events-none fixed inset-x-0 top-0 z-10 flex flex-col items-center justify-start transition-opacity duration-100"
+              style={{
+                height: `${Math.round(18 + hud.ceilingDanger * 24)}vh`,
+                background: `linear-gradient(to bottom, rgba(220, 38, 38, ${(0.18 + hud.ceilingDanger * 0.64).toFixed(3)}) 0%, rgba(185, 28, 28, ${(hud.ceilingDanger * 0.36).toFixed(3)}) 48%, rgba(185, 28, 28, 0) 100%)`,
+              }}
+            >
+              {hud.ceilingDanger > 0.45 && !hud.banner && (
+                <div
+                  className="mt-2.5 border border-red-400/80 bg-red-950/85 px-3 py-0.5 font-display text-[11px] font-black tracking-[0.2em] text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.6)]"
+                  style={{ opacity: Math.min(1, (hud.ceilingDanger - 0.45) * 2.2) }}
+                >
+                  ▲ MAX. FLUGHÖHE
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* LOWER FLOOR ENERGY FIELD WARNING: Bottom edge glows red when skimming dangerously close to the red grid */}
+          {hud.floorDanger > 0.02 && (
+            <div
+              className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex flex-col items-center justify-end transition-opacity duration-100"
+              style={{
+                height: `${Math.round(14 + hud.floorDanger * 22)}vh`,
+                background: `linear-gradient(to top, rgba(220, 38, 38, ${(0.2 + hud.floorDanger * 0.62).toFixed(3)}) 0%, rgba(185, 28, 28, ${(hud.floorDanger * 0.32).toFixed(3)}) 50%, rgba(185, 28, 28, 0) 100%)`,
+              }}
+            >
+              {hud.floorDanger > 0.3 && (
+                <div
+                  className="mb-16 border border-red-400/85 bg-red-950/90 px-3 py-0.5 font-display text-[11px] font-black tracking-[0.2em] text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.65)]"
+                  style={{ opacity: Math.min(1, (hud.floorDanger - 0.3) * 2.0) }}
+                >
+                  ▼ GEFAHRENFELD — HOCHZIEHEN!
+                </div>
+              )}
+            </div>
+          )}
+
           {/* TOP-LEFT GAME VISOR: Mission Ribbon, Big LED Timer, Shuttles, 5★, Gauges & Police Chase */}
           <div className="pointer-events-none fixed left-2.5 top-2.5 z-20 flex flex-col gap-2 sm:left-4 sm:top-3.5">
             <div className="hud-visor-amber hud-corners arcade-scanlines min-w-[238px] overflow-hidden sm:min-w-[270px]">
@@ -695,6 +788,35 @@ export default function App() {
                     />
                   )}
                 </div>
+
+                {/* Garage Spare-Part Status Strip (only shown when damaged >=80% or part ordered/ready) */}
+                {(hud.garageStatus !== 'none' || hud.hull <= 20) && (
+                  <div
+                    className={`mt-2 flex items-center justify-between border-t px-2 py-1 font-mono-tabular text-[10px] font-extrabold ${
+                      hud.garageStatus === 'ready'
+                        ? 'border-emerald-400/45 bg-emerald-950/55 text-emerald-200'
+                        : hud.garageStatus === 'ordered'
+                          ? 'border-amber-400/45 bg-amber-950/50 text-amber-200'
+                          : 'border-sky-400/45 bg-sky-950/55 text-sky-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1">
+                      <Wrench className="h-3.5 w-3.5" />
+                      {hud.garageStatus === 'ready'
+                        ? 'GAR: TEIL DA!'
+                        : hud.garageStatus === 'ordered'
+                          ? 'GAR: BESTELLT'
+                          : 'GAR: TEIL ORDERN'}
+                    </span>
+                    <span>
+                      {hud.garageStatus === 'ready'
+                        ? 'REPARIEREN'
+                        : hud.garageStatus === 'ordered'
+                          ? `+${hud.deliveriesToNextShift} PIZZEN`
+                          : '≥80% SCHADEN'}
+                    </span>
+                  </div>
+                )}
 
                 {/* Row 4: Space-Polizei Warnings Record (shown as soon as player has 1+ ticket) */}
                 {hud.policeWarnings > 0 && (
@@ -849,8 +971,21 @@ export default function App() {
         />
       )}
 
+      {hud.phase === 'paused' && (
+        <ArcadePauseOverlay
+          hud={hud}
+          onResume={handleTogglePause}
+          onRestart={handleStartOrReset}
+          onReturnToMenu={handleReturnToMenu}
+        />
+      )}
+
       {hud.phase === 'upgrade' && (
-        <ArcadeUpgradeOverlay hud={hud} onPickUpgrade={handlePickUpgrade} />
+        <ArcadeUpgradeOverlay
+          hud={hud}
+          onPickUpgrade={handlePickUpgrade}
+          onReturnToMenu={handleReturnToMenu}
+        />
       )}
 
       {hud.phase === 'gameover' && (
@@ -859,6 +994,7 @@ export default function App() {
           highscores={highscores}
           onSaveHighscore={handleSaveHighscore}
           onRestart={handleStartOrReset}
+          onReturnToMenu={handleReturnToMenu}
         />
       )}
 
@@ -896,10 +1032,10 @@ export default function App() {
                       ? 'cockpit-switch-active-amber text-amber-200'
                       : 'cockpit-switch text-slate-200'
                   }`}
-                  title="Kamera wechseln: Verfolger / Kran-Cockpit [C]"
+                  title="Kamera wechseln: Verfolger / Cockpit [C]"
                 >
                   <Eye className="h-3.5 w-3.5" />
-                  <span>{cameraMode === 'cockpit' ? 'KRAN-COCKPIT [C]' : 'VERFOLGER [C]'}</span>
+                  <span>{cameraMode === 'cockpit' ? 'COCKPIT [C]' : 'VERFOLGER [C]'}</span>
                 </button>
 
                 {/* Hold-to-Look-Down through Crane Glass Floor */}
@@ -982,6 +1118,22 @@ export default function App() {
                   {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
                 </button>
 
+                {/* Pause Switch */}
+                <button
+                  type="button"
+                  tabIndex={dockCollapsed ? -1 : 0}
+                  onClick={handleTogglePause}
+                  className={`flex h-8 w-8 items-center justify-center shrink-0 cursor-pointer ${
+                    hud.phase === 'paused'
+                      ? 'cockpit-switch-active-amber text-amber-200'
+                      : 'cockpit-switch text-slate-200 hover:text-amber-300'
+                  }`}
+                  aria-label="Pause"
+                  title="Pause [P / ESC]"
+                >
+                  <Pause className="h-3.5 w-3.5" />
+                </button>
+
                 {/* Restart Run Switch */}
                 <button
                   type="button"
@@ -992,6 +1144,18 @@ export default function App() {
                   title="Neu starten [R]"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+
+                {/* Return to Main Menu Switch */}
+                <button
+                  type="button"
+                  tabIndex={dockCollapsed ? -1 : 0}
+                  onClick={handleReturnToMenu}
+                  className="cockpit-switch flex h-8 w-8 items-center justify-center text-slate-200 hover:text-amber-300 shrink-0 cursor-pointer"
+                  aria-label="Hauptmenü"
+                  title="Hauptmenü"
+                >
+                  <Home className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>

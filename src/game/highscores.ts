@@ -160,46 +160,39 @@ export function getLuigiVerdict(
   policeWarnings = 0,
   policeFines = 0
 ): { headline: string; quote: string } {
-  const fineSuffix =
-    policeWarnings > 0
-      ? ` Und obendrauf noch ${policeWarnings} Polizei-${
-          policeWarnings === 1 ? 'Verwarnung' : 'Verwarnungen'
-        } (${policeFines} Cr Busse) — die Space-Cops stehen schon vorm Holzofen!`
-      : '';
-
   if (cause === 'fired') {
     if (policeWarnings >= 3) {
       return {
         headline: 'LAPPEN WEG & GEFEUERT!',
-        quote: `„Mamma Mia! ${policeWarnings} Polizei-Verwarnungen und ${policeFines} Cr Busse wegen Remplern im Flugverkehr! Die Space-Polizei hat deinen Flugschein einkassiert — du bist raus!“`,
+        quote: `„${policeWarnings} Verwarnungen (${policeFines} Cr Busse) — Flugschein weg!“`,
       };
     }
     if (deliveries >= 10) {
       return {
         headline: 'GEFEUERT! 0 STERNE',
-        quote: `„Mamma Mia! ${deliveries} heiße Lieferungen waren super, aber nach ${coldPizzas} kalten Pizzen haben uns die Kunden auf Space-Yelp zerlegt!${fineSuffix}“`,
+        quote: `„${coldPizzas} kalte Pizzen — Space-Yelp hat uns zerlegt!“`,
       };
     }
     return {
       headline: 'LUIGI HAT DICH GEFEUERT!',
-      quote: `„${coldPizzas} eiskalte Pizzen! Der Käse war härter als Mondgestein — gib sofort die Thermobox-Schlüssel ab!${fineSuffix}“`,
+      quote: `„${coldPizzas} eiskalte Pizzen — Schlüssel abgeben!“`,
     };
   }
 
   if (deliveries >= 10) {
     return {
       headline: 'FIRMENFLOTTE SCHROTT!',
-      quote: `„${deliveries} starke Lieferungen, aber alle ${crashes} Shuttles sind jetzt Weltraumschrott! Das zieht Luigi vom Trinkgeld ab.${fineSuffix}“`,
+      quote: `„${deliveries} Lieferungen, aber alle ${crashes} Shuttles Schrott!“`,
     };
   }
   if (deliveries >= 4) {
     return {
       headline: 'ALLE SHUTTLES ZERLEGT!',
-      quote: `„Schon wieder ${crashes} verbeulte Raumschiffe! Wenigstens haben ${deliveries} Kunden ihre Pizza noch warm bekommen.${fineSuffix}“`,
+      quote: `„${crashes} Shuttles zerlegt — meine Versicherung tobt!“`,
     };
   }
   return {
     headline: 'TOTALSCHADEN IM ORBIT!',
-    quote: `„Drei nagelneue Pizza-Shuttles in einer Schicht zerlegt — meine Versicherung kündigt mir, Amico!${fineSuffix}“`,
+    quote: '„Alle 3 Shuttles Schrott — Mamma Mia!“',
   };
 }

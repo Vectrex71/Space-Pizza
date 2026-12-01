@@ -150,8 +150,15 @@ export function renderView2D(
   for (const p of platforms) {
     const px = mapX(p.x);
     const pz = mapZ(p.z);
-    const pr = Math.max(6.8, (p.radius / (bounds.maxX - bounds.minX)) * size);
+    const baseMinR = p.code.length > 2 ? 9.6 : 6.8;
+    const pr = Math.max(baseMinR, (p.radius / (bounds.maxX - bounds.minX)) * size);
     const isActive = activeTargetIds.includes(p.id);
+
+    const isFuelLow = Boolean(p.isFuelStation) && shift.fuelEnabled && ship.fuel <= 28;
+    const fuelPulse = isFuelLow && Math.sin(world.elapsed * 10) > 0;
+    const isGarageReady = Boolean(p.isGarage) && world.garage.status === 'ready';
+    const isGarageNeeded = Boolean(p.isGarage) && world.garage.status === 'none' && ship.hull <= 20;
+    const garagePulse = (isGarageReady || isGarageNeeded) && Math.sin(world.elapsed * 9) > 0;
 
     ctx.beginPath();
     for (let i = 0; i < 8; i++) {
@@ -166,20 +173,50 @@ export function renderView2D(
       ? order.phase === 'pickup'
         ? 'rgba(242, 169, 59, 0.24)'
         : 'rgba(56, 217, 169, 0.24)'
-      : 'rgba(38, 48, 68, 0.85)';
+      : p.isFuelStation
+        ? fuelPulse
+          ? 'rgba(239, 68, 68, 0.55)'
+          : 'rgba(220, 38, 38, 0.34)'
+        : p.isGarage
+          ? garagePulse
+            ? 'rgba(56, 189, 248, 0.52)'
+            : 'rgba(29, 78, 216, 0.38)'
+          : 'rgba(38, 48, 68, 0.85)';
     ctx.fill();
-    ctx.lineWidth = isActive ? 2 : 1.2;
-    ctx.strokeStyle = isActive ? activeColor : PALETTE_HEX.alloySteel;
+    ctx.lineWidth = isActive || fuelPulse || garagePulse ? 2.1 : p.isFuelStation || p.isGarage ? 1.8 : 1.2;
+    ctx.strokeStyle = isActive
+      ? activeColor
+      : p.isFuelStation
+        ? '#facc15'
+        : p.isGarage
+          ? isGarageReady
+            ? '#34d399'
+            : '#38bdf8'
+          : PALETTE_HEX.alloySteel;
     ctx.stroke();
 
     // Subtle fuel station corner dot when fuel management is active
     if (shift.fuelEnabled && p.hasFuelPump) {
-      ctx.fillStyle = PALETTE_HEX.skyHolo;
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(px + pr - 2.5, pz - pr - 1, 4, 4);
+    }
+    // Garage spare-part ready corner dot
+    if (p.isGarage && world.garage.status !== 'none') {
+      ctx.fillStyle = world.garage.status === 'ready' ? '#34d399' : '#facc15';
       ctx.fillRect(px + pr - 2.5, pz - pr - 1, 4, 4);
     }
 
-    ctx.fillStyle = isActive ? PALETTE_HEX.ceramicCream : '#9fb0c8';
-    ctx.font = '700 8.5px "JetBrains Mono", monospace';
+    ctx.fillStyle = p.isFuelStation
+      ? '#fef08a'
+      : p.isGarage
+        ? '#bae6fd'
+        : isActive
+          ? PALETTE_HEX.ceramicCream
+          : '#9fb0c8';
+    ctx.font =
+      p.code.length > 2
+        ? '700 6.5px "JetBrains Mono", monospace'
+        : '700 8.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(p.code, px, pz);

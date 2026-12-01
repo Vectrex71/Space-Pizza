@@ -5,7 +5,9 @@ export function createPadDeckTexture(
   code: string,
   accentHex: string,
   isPizzeria: boolean,
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  isFuelStation = false,
+  isGarage = false
 ): THREE.CanvasTexture {
   const size = 512;
   const canvas = document.createElement('canvas');
@@ -16,25 +18,10 @@ export function createPadDeckTexture(
   const cx = size / 2;
   const cy = size / 2;
 
-  // Unified matte orbital graphite deck surface
-  ctx.fillStyle = '#20293b';
+  // Deep charcoal-navy octagonal deck surface matching the low-poly hangar pad
+  ctx.fillStyle = '#151e30';
   ctx.fillRect(0, 0, size, size);
 
-  // Clean geometric panel seams (octagonal cassette-futurist decking)
-  ctx.strokeStyle = 'rgba(232, 224, 210, 0.10)';
-  ctx.lineWidth = 3;
-  for (let i = 64; i < size; i += 64) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, size);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(size, i);
-    ctx.stroke();
-  }
-
-  // Outer octagonal ceramic-cream & graphite bezel ring
   const drawOctagon = (radius: number) => {
     ctx.beginPath();
     for (let i = 0; i < 8; i++) {
@@ -47,73 +34,182 @@ export function createPadDeckTexture(
     ctx.closePath();
   };
 
-  drawOctagon(236);
-  ctx.lineWidth = 18;
-  ctx.strokeStyle = '#161d2b';
+  // Crisp bright ceramic-white outer octagonal bumper border
+  drawOctagon(242);
+  ctx.lineWidth = 22;
+  ctx.strokeStyle = PALETTE_HEX.ceramicCream;
   ctx.stroke();
 
-  // Segmented retro warning ticks around perimeter
-  const segments = 16;
-  for (let i = 0; i < segments; i++) {
-    const a0 = (i / segments) * Math.PI * 2;
-    const a1 = ((i + 0.58) / segments) * Math.PI * 2;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 212, a0, a1);
-    ctx.lineWidth = 12;
-    ctx.strokeStyle = i % 2 === 0 ? accentHex : '#323f57';
-    ctx.stroke();
+  // Dark inner recess line
+  drawOctagon(220);
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#0c1322';
+  ctx.stroke();
+
+  // Clean crisp inner octagonal trim ring
+  drawOctagon(204);
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(241, 245, 249, 0.55)';
+  ctx.stroke();
+
+  // Glowing amber-orange / accent runway bars along the 4 primary octagon edges (signature hangar look!)
+  const barColor = isPizzeria ? '#fbbf24' : accentHex;
+  for (let i = 0; i < 4; i++) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((i * Math.PI) / 2);
+    ctx.fillStyle = barColor;
+    ctx.fillRect(-56, -196, 112, 12);
+    // Secondary crisp dashed amber guide ticks
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+    ctx.fillRect(-86, -195, 18, 10);
+    ctx.fillRect(68, -195, 18, 10);
+    ctx.restore();
   }
 
-  // Inner landing pad circle in deep slate with ceramic hairline
-  ctx.beginPath();
-  ctx.arc(cx, cy, 174, 0, Math.PI * 2);
-  ctx.fillStyle = '#182030';
-  ctx.fill();
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(232, 224, 210, 0.45)';
-  ctx.stroke();
-
-  // Subtle retro Italian tricolore accent arc for Pizzeria Vesuvio
-  if (isPizzeria) {
-    const colors = [PALETTE_HEX.mintTeal, PALETTE_HEX.ceramicCream, PALETTE_HEX.terracottaRed];
-    for (let i = 0; i < 12; i++) {
-      const a0 = (i / 12) * Math.PI * 2;
-      const a1 = ((i + 0.72) / 12) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 190, a0, a1);
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = colors[i % 3];
-      ctx.stroke();
+  // Parallel dashed white runway approach lines crossing the deck (exact hangar banner detail!)
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+  for (const offset of [-24, 24]) {
+    for (let y = -168; y <= 148; y += 34) {
+      // Leave clean breathing space around center emblem/code
+      if (Math.abs(y + 10) < 92) continue;
+      ctx.fillRect(cx + offset - 4, cy + y, 8, 20);
     }
   }
 
-  // Clean minimalist corner alignment brackets
-  ctx.strokeStyle = accentHex;
-  ctx.lineWidth = 5;
-  const ticks = [
-    [cx - 138, cy, cx - 98, cy],
-    [cx + 98, cy, cx + 138, cy],
-    [cx, cy - 138, cx, cy - 98],
-    [cx, cy + 98, cx, cy + 138],
-  ];
-  for (const [x1, y1, x2, y2] of ticks) {
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.stroke();
-  }
-
-  // Bold ceramic-cream pad code
-  ctx.fillStyle = PALETTE_HEX.ceramicCream;
-  ctx.font = 'bold 124px "Oxanium", monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(code, cx, cy + 2);
-
   if (isPizzeria) {
-    ctx.fillStyle = PALETTE_HEX.saffronGold;
-    ctx.font = 'bold 26px "Oxanium", sans-serif';
-    ctx.fillText('VESUVIO BASE', cx, cy + 98);
+    // Glowing golden segmented Space-Pizza emblem right in the center of P1 Vesuvio pad!
+    ctx.save();
+    ctx.shadowColor = '#f97316';
+    ctx.shadowBlur = 14;
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 18, 76, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 18, 62, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 8 pizza slice spokes
+    ctx.lineWidth = 3.5;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 18);
+      ctx.lineTo(cx + Math.cos(a) * 62, cy - 18 + Math.sin(a) * 62);
+      ctx.stroke();
+    }
+
+    // Little glowing golden pepperoni dots in each slice
+    ctx.fillStyle = '#fde047';
+    for (let i = 0; i < 8; i++) {
+      const a = ((i + 0.5) / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(cx + Math.cos(a) * 38, cy - 18 + Math.sin(a) * 38, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Crisp BASE · VESUVIO callout beneath the glowing pizza emblem
+    ctx.fillStyle = PALETTE_HEX.ceramicCream;
+    ctx.font = 'bold 42px "Oxanium", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('BASE · VESUVIO', cx, cy + 98);
+  } else if (isFuelStation) {
+    // Bold yellow-and-red fuel station deck markings so Tankstelle stands out instantly
+    drawOctagon(226);
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#facc15';
+    ctx.stroke();
+
+    ctx.save();
+    ctx.shadowColor = '#ef4444';
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 18, 76, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Signal-red fuel drop icon with bright yellow highlight
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 64);
+    ctx.bezierCurveTo(cx + 38, cy - 16, cx + 38, cy + 20, cx, cy + 26);
+    ctx.bezierCurveTo(cx - 38, cy + 20, cx - 38, cy - 16, cx, cy - 64);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(cx - 10, cy - 4, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = '#facc15';
+    ctx.font = 'bold 42px "Oxanium", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('TANKSTELLE', cx, cy + 98);
+  } else if (isGarage) {
+    // Distinctive workshop blue & safety-yellow Garage deck with bold wrench emblem
+    drawOctagon(226);
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.stroke();
+
+    ctx.save();
+    ctx.shadowColor = '#0284c7';
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 18, 76, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Stylized diagonal mechanic wrench icon
+    ctx.translate(cx, cy - 18);
+    ctx.rotate(-Math.PI / 4);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(-10, -44, 20, 88);
+    ctx.beginPath();
+    ctx.arc(0, -44, 22, 0, Math.PI * 2);
+    ctx.arc(0, 44, 20, 0, Math.PI * 2);
+    ctx.fill();
+    // Wrench jaw cutouts
+    ctx.fillStyle = '#151e30';
+    ctx.fillRect(-10, -68, 20, 26);
+    ctx.fillRect(-9, 42, 18, 24);
+    ctx.restore();
+
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = 'bold 44px "Oxanium", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('GARAGE', cx, cy + 98);
+  } else {
+    // Crisp glowing target ring + bold pad code for P1-P6
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 88, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 102, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = PALETTE_HEX.ceramicCream;
+    ctx.font = 'bold 104px "Oxanium", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(code, cx, cy + 4);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -132,15 +228,10 @@ export function createPizzaSignTexture(maxAnisotropy: number): THREE.CanvasTextu
   ctx.fillStyle = PALETTE_HEX.ceramicCream;
   ctx.fillRect(0, 0, 256, 96);
 
-  // Retro tricolore bar harmonized to Art Bible palette
-  ctx.fillStyle = PALETTE_HEX.mintTeal;
-  ctx.fillRect(0, 0, 86, 12);
-  ctx.fillStyle = PALETTE_HEX.ceramicCream;
-  ctx.fillRect(86, 0, 84, 12);
-  ctx.fillStyle = PALETTE_HEX.terracottaRed;
-  ctx.fillRect(170, 0, 86, 12);
-
-  ctx.fillStyle = PALETTE_HEX.terracottaRed;
+  // Vibrant orange & cyan retro-arcade pizza sign header
+  ctx.fillStyle = PALETTE_HEX.saffronGold;
+  ctx.fillRect(0, 0, 256, 14);
+  ctx.fillStyle = PALETTE_HEX.skyHolo;
   ctx.fillRect(0, 84, 256, 12);
 
   ctx.fillStyle = PALETTE_HEX.terracottaRed;
@@ -148,6 +239,58 @@ export function createPizzaSignTexture(maxAnisotropy: number): THREE.CanvasTextu
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('PIZZA', 128, 52);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = maxAnisotropy;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+export function createFuelSignTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#dc2626';
+  ctx.fillRect(0, 0, 256, 96);
+
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 0, 256, 16);
+  ctx.fillRect(0, 80, 256, 16);
+
+  ctx.fillStyle = '#fef9c3';
+  ctx.font = 'bold 54px "Oxanium", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TANK', 128, 50);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = maxAnisotropy;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+export function createGarageSignTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#1d4ed8';
+  ctx.fillRect(0, 0, 256, 96);
+
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(0, 0, 256, 14);
+  ctx.fillRect(0, 82, 256, 14);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 46px "Oxanium", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GARAGE', 128, 50);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -167,18 +310,16 @@ export function createLandingReticleTexture(): THREE.CanvasTexture {
 
   ctx.clearRect(0, 0, size, size);
 
-  // Soft dark contact shadow core
   const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, 110);
-  grad.addColorStop(0, 'rgba(9, 13, 24, 0.72)');
-  grad.addColorStop(0.65, 'rgba(9, 13, 24, 0.26)');
-  grad.addColorStop(1, 'rgba(9, 13, 24, 0)');
+  grad.addColorStop(0, 'rgba(7, 13, 27, 0.72)');
+  grad.addColorStop(0.65, 'rgba(7, 13, 27, 0.25)');
+  grad.addColorStop(1, 'rgba(7, 13, 27, 0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(cx, cy, 110, 0, Math.PI * 2);
   ctx.fill();
 
-  // Crisp octagonal landing guide ring matching the octagonal platform architecture
-  ctx.strokeStyle = 'rgba(232, 224, 210, 0.95)';
+  ctx.strokeStyle = 'rgba(241, 245, 249, 0.96)';
   ctx.lineWidth = 6;
   ctx.beginPath();
   for (let i = 0; i < 8; i++) {
@@ -198,6 +339,31 @@ export function createLandingReticleTexture(): THREE.CanvasTexture {
   ctx.moveTo(cx, cy - 22);
   ctx.lineTo(cx, cy + 22);
   ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createGlowSpriteTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.14, 'rgba(255, 255, 255, 0.78)');
+  grad.addColorStop(0.36, 'rgba(255, 255, 255, 0.22)');
+  grad.addColorStop(0.65, 'rgba(255, 255, 255, 0.04)');
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
