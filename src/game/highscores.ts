@@ -1,3 +1,15 @@
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { GameOverCause } from './types';
 
 export interface HighscoreEntry {
@@ -10,6 +22,15 @@ export interface HighscoreEntry {
 }
 
 const STORAGE_KEY = 'space_pizza_arcade_top5_v1';
+const HIGHSCORES_COLLECTION = 'highscores';
+const GLOBAL_TOP5_CACHE_TTL_MS = 60_000;
+const GLOBAL_TOP100_CACHE_TTL_MS = 180_000;
+
+let cachedGlobalTop5: HighscoreEntry[] | null = null;
+let lastGlobalTop5FetchMs = 0;
+
+let cachedGlobalTop100: HighscoreEntry[] | null = null;
+let lastGlobalTop100FetchMs = 0;
 
 const DEFAULT_HIGHSCORES: HighscoreEntry[] = [
   {
@@ -54,7 +75,67 @@ const DEFAULT_HIGHSCORES: HighscoreEntry[] = [
   },
 ];
 
+function sanitizeInitials(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .padEnd(3, 'A')
+    .slice(0, 3);
+}
+
+function sanitizeBoundString(raw: string, maxLen: number, fallback: string): string {
+  const trimmed = raw.trim().slice(0, maxLen);
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function generateValidScoreId(): string {
+  const rand = Math.random().toString(36).slice(2, 8).replace(/[^a-z0-9]/g, '0');
+  return `run-${Date.now()}-${rand}`;
+}
+
+function persistLocalBoard(board: HighscoreEntry[]): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(board.slice(0, 5)));
+  } catch {
+    // Ignore storage quota errors in restricted iframe sandboxes
+  }
+}
+
+function mergeWithSeeds(remoteEntries: HighscoreEntry[], maxEntries: number): HighscoreEntry[] {
+  const combined = [...remoteEntries];
+  if (combined.length < 5) {
+    for (const seed of DEFAULT_HIGHSCORES) {
+      if (combined.length >= 5) break;
+      combined.push(seed);
+    }
+  }
+  return combined.sort((a, b) => b.score - a.score).slice(0, maxEntries);
+}
+
+function parseRemoteDoc(id: string, data: Record<string, unknown>): HighscoreEntry | null {
+  if (typeof data.initials !== 'string' || typeof data.score !== 'number') {
+    return null;
+  }
+  return {
+    id,
+    initials: sanitizeInitials(data.initials),
+    score: Math.round(data.score),
+    deliveries: typeof data.deliveries === 'number' ? Math.round(data.deliveries) : 0,
+    shiftShort:
+      typeof data.shiftShort === 'string'
+        ? sanitizeBoundString(data.shiftShort, 24, 'S1')
+        : 'S1',
+    rankTitle:
+      typeof data.rankTitle === 'string'
+        ? sanitizeBoundString(data.rankTitle, 40, 'ORBIT-BOTE')
+        : 'ORBIT-BOTE',
+  };
+}
+
 export function loadHighscores(): HighscoreEntry[] {
+  if (cachedGlobalTop5 && cachedGlobalTop5.length > 0) {
+    return cachedGlobalTop5;
+  }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return [...DEFAULT_HIGHSCORES];
@@ -84,30 +165,160 @@ export function isTop5Score(score: number, board?: HighscoreEntry[]): boolean {
   return score > list[list.length - 1].score;
 }
 
-export function saveHighscore(entry: Omit<HighscoreEntry, 'id'>): {
+export function isTop100Score(score: number, top100Board?: HighscoreEntry[] | null): boolean {
+  if (score <= 0) return false;
+  const list = top100Board ?? cachedGlobalTop100;
+  if (!list || list.length < 100) return true;
+  return score > list[list.length - 1].score;
+}
+
+export function saveHighscore(
+  entry: Omit<HighscoreEntry, 'id'>,
+  explicitId?: string
+): {
   board: HighscoreEntry[];
   savedId: string;
 } {
-  const cleanInitials = entry.initials
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .padEnd(3, 'A')
-    .slice(0, 3);
-  const savedId = `run-${Date.now()}`;
+  const cleanInitials = sanitizeInitials(entry.initials);
+  const savedId = explicitId ?? generateValidScoreId();
   const fullEntry: HighscoreEntry = {
     ...entry,
     id: savedId,
     initials: cleanInitials,
+    score: Math.max(1, Math.min(250000, Math.round(entry.score))),
+    deliveries: Math.max(0, Math.min(500, Math.round(entry.deliveries))),
+    shiftShort: sanitizeBoundString(entry.shiftShort, 24, 'S1 · Orbit'),
+    rankTitle: sanitizeBoundString(entry.rankTitle, 40, 'ORBIT-BOTE'),
   };
-  const next = [...loadHighscores(), fullEntry]
+  const nextTop5 = [...loadHighscores(), fullEntry]
     .sort((a, b) => b.score - a.score)
     .slice(0, 5);
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota errors in restricted iframe sandboxes
+  cachedGlobalTop5 = nextTop5;
+  persistLocalBoard(nextTop5);
+
+  if (cachedGlobalTop100) {
+    cachedGlobalTop100 = [...cachedGlobalTop100, fullEntry]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 100);
   }
-  return { board: next, savedId };
+  return { board: nextTop5, savedId };
+}
+
+/**
+ * Fetches the worldwide Top 5 from Firestore using a bounded 5-document single-field query
+ * (no composite index required, cached 60s to keep read usage ultra-low).
+ */
+export async function fetchGlobalHighscores(forceRefresh = false): Promise<HighscoreEntry[]> {
+  const now = Date.now();
+  if (!forceRefresh && cachedGlobalTop5 && now - lastGlobalTop5FetchMs < GLOBAL_TOP5_CACHE_TTL_MS) {
+    return cachedGlobalTop5;
+  }
+
+  try {
+    const q = query(
+      collection(db, HIGHSCORES_COLLECTION),
+      where('score', '>', 0),
+      orderBy('score', 'desc'),
+      limit(5)
+    );
+    const snap = await getDocs(q);
+    const remote: HighscoreEntry[] = [];
+    snap.forEach((docSnap) => {
+      const parsed = parseRemoteDoc(docSnap.id, docSnap.data());
+      if (parsed) remote.push(parsed);
+    });
+    const merged = mergeWithSeeds(remote, 5);
+    cachedGlobalTop5 = merged;
+    lastGlobalTop5FetchMs = now;
+    persistLocalBoard(merged);
+    return merged;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.LIST, HIGHSCORES_COLLECTION);
+    } catch {
+      // Structured Firestore error already logged; gracefully keep local/cached leaderboard
+    }
+    return loadHighscores();
+  }
+}
+
+/**
+ * Lazy-loaded worldwide Top 100 query (only invoked on click or Top-100 modal open,
+ * cached 3 minutes to keep Firestore read consumption minimal).
+ */
+export async function fetchGlobalTop100(forceRefresh = false): Promise<HighscoreEntry[]> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    cachedGlobalTop100 &&
+    now - lastGlobalTop100FetchMs < GLOBAL_TOP100_CACHE_TTL_MS
+  ) {
+    return cachedGlobalTop100;
+  }
+
+  try {
+    const q = query(
+      collection(db, HIGHSCORES_COLLECTION),
+      where('score', '>', 0),
+      orderBy('score', 'desc'),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    const remote: HighscoreEntry[] = [];
+    snap.forEach((docSnap) => {
+      const parsed = parseRemoteDoc(docSnap.id, docSnap.data());
+      if (parsed) remote.push(parsed);
+    });
+    const merged = mergeWithSeeds(remote, 100);
+    cachedGlobalTop100 = merged;
+    lastGlobalTop100FetchMs = now;
+    // Also keep Top 5 synced for free!
+    cachedGlobalTop5 = merged.slice(0, 5);
+    lastGlobalTop5FetchMs = now;
+    persistLocalBoard(cachedGlobalTop5);
+    return merged;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.LIST, HIGHSCORES_COLLECTION);
+    } catch {
+      // Structured Firestore error already logged; gracefully fall back to cached entries
+    }
+    return cachedGlobalTop100 ?? loadHighscores();
+  }
+}
+
+/**
+ * Submits a validated Top-100 arcade entry to the worldwide Firestore leaderboard,
+ * matching every constraint in firebase-blueprint.json and firestore.rules.
+ */
+export async function submitGlobalHighscore(
+  entry: Omit<HighscoreEntry, 'id'>,
+  explicitId?: string
+): Promise<{ board: HighscoreEntry[]; savedId: string }> {
+  const savedId = explicitId ?? generateValidScoreId();
+  const payload = {
+    initials: sanitizeInitials(entry.initials),
+    score: Math.max(1, Math.min(250000, Math.round(entry.score))),
+    deliveries: Math.max(0, Math.min(500, Math.round(entry.deliveries))),
+    shiftShort: sanitizeBoundString(entry.shiftShort, 24, 'S1 · Orbit'),
+    rankTitle: sanitizeBoundString(entry.rankTitle, 40, 'ORBIT-BOTE'),
+    createdAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, HIGHSCORES_COLLECTION, savedId), payload);
+    // Invalidate Top-100 cache so opening the Top-100 modal reflects the new global rank
+    lastGlobalTop100FetchMs = 0;
+    const refreshed = await fetchGlobalHighscores(true);
+    return { board: refreshed, savedId };
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.CREATE, `${HIGHSCORES_COLLECTION}/${savedId}`);
+    } catch {
+      // Structured Firestore error already logged; preserve optimistic local board
+    }
+    return { board: loadHighscores(), savedId };
+  }
 }
 
 export interface CourierRank {

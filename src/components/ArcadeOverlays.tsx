@@ -5,12 +5,14 @@ import {
   Flame,
   Fuel,
   Home,
+  ListOrdered,
   Moon,
   Play,
   RotateCcw,
   ShieldAlert,
   Trophy,
   Wind,
+  X,
 } from 'lucide-react';
 import hangarBannerImg from '../assets/images/lowpoly_hangar_banner_1796154844428.jpg';
 import ecoReactorImg from '../assets/images/lowpoly_eco_reactor_1796154842884.jpg';
@@ -18,8 +20,10 @@ import thermoBoxImg from '../assets/images/lowpoly_thermo_box_1796154840270.jpg'
 import titanHullImg from '../assets/images/lowpoly_titan_hull_1796154840215.jpg';
 import turboThrustersImg from '../assets/images/lowpoly_turbo_thrusters_1796154839954.jpg';
 import {
+  fetchGlobalTop100,
   getCourierRank,
   getLuigiVerdict,
+  isTop100Score,
   isTop5Score,
   type HighscoreEntry,
 } from '../game/highscores';
@@ -88,6 +92,142 @@ interface TitleOverlayProps {
   onStart: () => void;
 }
 
+export function ArcadeTop100Modal({
+  lang,
+  highlightId = null,
+  onClose,
+}: {
+  lang: Language;
+  highlightId?: string | null;
+  onClose: () => void;
+}) {
+  const t = UI_COPY[lang];
+  const [entries, setEntries] = useState<HighscoreEntry[] | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchGlobalTop100().then((list) => {
+      if (active) setEntries(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060e]/88 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="arcade-frame arcade-scanlines hud-corners flex max-h-[84vh] w-full max-w-2xl flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="arcade-hazard-amber h-2.5 w-full shrink-0" />
+        <div className="flex items-center justify-between border-b-2 border-amber-400/35 px-4 py-3 sm:px-5">
+          <div className="flex items-center gap-2">
+            <Trophy className="h-4 w-4 text-amber-400" />
+            <h2 className="font-display text-sm font-black tracking-[0.16em] text-amber-300 sm:text-base">
+              {t.globalTop100Title}
+            </h2>
+            {entries && (
+              <span className="font-mono-tabular border border-sky-400/40 bg-sky-950/60 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                {entries.length} / 100
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="cockpit-switch flex items-center gap-1 px-2.5 py-1 font-mono-tabular text-[11px] font-extrabold text-slate-200 hover:text-amber-300 cursor-pointer"
+            aria-label={t.closeLabel}
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>{t.closeLabel}</span>
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+          {!entries ? (
+            <div className="py-12 text-center font-mono-tabular text-xs font-bold tracking-widest text-sky-300">
+              {t.loadingTop100}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {entries.map((entry, idx) => {
+                const isMine = highlightId !== null && entry.id === highlightId;
+                return (
+                  <div
+                    key={`${entry.id}-${idx}`}
+                    className={`flex items-center justify-between px-3 py-1.5 font-mono-tabular text-xs ${
+                      isMine
+                        ? 'border-2 border-amber-400 bg-amber-500/20 text-amber-100'
+                        : idx === 0
+                          ? 'border-l-2 border-amber-400 bg-amber-500/16 text-white'
+                          : idx === 1
+                            ? 'border-l-2 border-slate-300 bg-slate-800/70 text-slate-100'
+                            : idx === 2
+                              ? 'border-l-2 border-orange-400 bg-orange-950/35 text-slate-100'
+                              : idx % 2 === 0
+                                ? 'bg-slate-900/65 text-slate-200'
+                                : 'bg-slate-950/55 text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`w-8 shrink-0 font-black ${
+                          idx === 0
+                            ? 'led-amber'
+                            : idx === 1
+                              ? 'text-slate-200'
+                              : idx === 2
+                                ? 'text-orange-400'
+                                : 'text-slate-500'
+                        }`}
+                      >
+                        #{idx + 1}
+                      </span>
+                      <span className="w-11 shrink-0 font-black tracking-[0.2em] text-white">
+                        {entry.initials}
+                      </span>
+                      <span className="truncate text-[11px] text-slate-400">
+                        {entry.rankTitle}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="hidden text-[10px] text-sky-300/85 sm:inline">
+                        {entry.shiftShort}
+                      </span>
+                      <span className="w-11 text-right text-[11px] text-emerald-300/90">
+                        {entry.deliveries}P
+                      </span>
+                      <span className="w-16 text-right font-black text-amber-300">
+                        {String(entry.score).padStart(5, '0')}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ArcadeTitleOverlay({
   hud,
   pickupPad,
@@ -100,6 +240,8 @@ export function ArcadeTitleOverlay({
   onStart,
 }: TitleOverlayProps) {
   const t = UI_COPY[lang];
+  const [showTop100, setShowTop100] = useState(false);
+
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between bg-gradient-to-b from-[#050812]/80 via-transparent to-[#050812]/90 p-4 sm:p-6">
       {/* TOP BAR: Extruded Arcade Cabinet Marquee (left) + Flag Toggle & Glowing Hall of Fame Bezel (right) */}
@@ -131,7 +273,7 @@ export function ArcadeTitleOverlay({
                   {t.hallOfFame}
                 </span>
                 <span className="font-mono-tabular text-[10px] font-bold text-sky-300">
-                  TOP 5
+                  {t.globalTop5}
                 </span>
               </div>
               <div className="mt-2 space-y-1">
@@ -165,10 +307,20 @@ export function ArcadeTitleOverlay({
                   </div>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={() => setShowTop100(true)}
+                className="cockpit-switch mt-2 flex w-full items-center justify-center gap-1.5 py-1.5 font-mono-tabular text-[10px] font-extrabold tracking-widest text-sky-300 hover:text-amber-300 cursor-pointer"
+              >
+                <ListOrdered className="h-3.5 w-3.5" />
+                <span>{t.viewTop100}</span>
+              </button>
             </div>
           </div>
         </div>
       </div>
+
+      {showTop100 && <ArcadeTop100Modal lang={lang} onClose={() => setShowTop100(false)} />}
 
       {/* BOTTOM ARCADE START ZONE: Courier Picker + Pure floating Play Button + Slim Key Strip */}
       <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3 pb-1">
@@ -513,7 +665,8 @@ export function ArcadeGameOverOverlay({
   onReturnToMenu,
 }: GameOverOverlayProps) {
   const t = UI_COPY[lang];
-  const qualifies = isTop5Score(hud.score, highscores);
+  const qualifiesTop5 = isTop5Score(hud.score, highscores);
+  const qualifies = isTop100Score(hud.score);
   const rank = getCourierRank(hud.score, hud.deliveries, lang);
   const verdict = getLuigiVerdict(
     hud.gameOverCause,
@@ -528,6 +681,7 @@ export function ArcadeGameOverOverlay({
   const [letters, setLetters] = useState<[number, number, number]>([0, 0, 0]);
   const [activeSlot, setActiveSlot] = useState(0);
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [showTop100, setShowTop100] = useState(false);
 
   const initialsStr = `${ALPHABET[letters[0]]}${ALPHABET[letters[1]]}${ALPHABET[letters[2]]}`;
 
@@ -548,7 +702,7 @@ export function ArcadeGameOverOverlay({
 
   // Classic C64 keyboard entry for the 3-letter arcade initials
   useEffect(() => {
-    if (!qualifies || savedId) return;
+    if (!qualifies || savedId || showTop100) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'ArrowUp') {
         e.preventDefault();
@@ -587,7 +741,7 @@ export function ArcadeGameOverOverlay({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeSlot, initialsStr, onSaveHighscore, qualifies, rank.title, savedId]);
+  }, [activeSlot, initialsStr, onSaveHighscore, qualifies, rank.title, savedId, showTop100]);
 
   const isPoliceFired = hud.policeWarnings >= hud.maxPoliceWarnings;
   const isNoFuel = hud.gameOverCause === 'stranded_no_fuel';
@@ -757,7 +911,7 @@ export function ArcadeGameOverOverlay({
                 <div className="border-2 border-amber-400/75 bg-[#101930] p-3.5">
                   <div className="flex items-center justify-between">
                     <span className="font-display text-sm font-black tracking-wider text-amber-300">
-                      {t.newTop5}
+                      {qualifiesTop5 ? t.newTop5 : t.newTop100}
                     </span>
                     <span className="font-mono-tabular text-[10px] font-bold text-slate-400">
                       {t.initialsLabel}
@@ -847,7 +1001,7 @@ export function ArcadeGameOverOverlay({
                   ARCADE {t.hallOfFame}
                 </span>
                 <span className="font-mono-tabular text-[10px] font-bold text-sky-300">
-                  TOP 5
+                  {t.globalTop5}
                 </span>
               </div>
               <div className="mt-2.5 space-y-1.5">
@@ -892,10 +1046,26 @@ export function ArcadeGameOverOverlay({
                   );
                 })}
               </div>
+              <button
+                type="button"
+                onClick={() => setShowTop100(true)}
+                className="cockpit-switch mt-3 flex w-full items-center justify-center gap-1.5 py-1.5 font-mono-tabular text-[11px] font-extrabold tracking-widest text-sky-300 hover:text-amber-300 cursor-pointer"
+              >
+                <ListOrdered className="h-3.5 w-3.5" />
+                <span>{t.viewTop100}</span>
+              </button>
             </div>
           </div>
         </div>
       </div>
+
+      {showTop100 && (
+        <ArcadeTop100Modal
+          lang={lang}
+          highlightId={savedId}
+          onClose={() => setShowTop100(false)}
+        />
+      )}
     </div>
   );
 }

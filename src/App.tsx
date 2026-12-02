@@ -3,7 +3,7 @@ import {
   ArrowDownToLine,
   Eye,
   Home,
-  Keyboard,
+  Monitor,
   Music,
   Pause,
   RotateCcw,
@@ -22,10 +22,13 @@ import {
 import { LanguageFlagToggle } from './components/LanguageToggle';
 import { RetroAudioEngine } from './game/audio';
 import {
+  fetchGlobalHighscores,
   loadHighscores,
   saveHighscore,
+  submitGlobalHighscore,
   type HighscoreEntry,
 } from './game/highscores';
+import { sendSynLabsWakeBeacon } from './game/telemetryBeacon';
 import {
   getBannerText,
   getLanguage,
@@ -67,17 +70,30 @@ const INITIAL_INPUT: InputState = {
   analogTurn: 0,
 };
 
-function detectTouchOnlyDevice(): boolean {
+function detectMobileOrUnsupportedViewport(): boolean {
   if (typeof window === 'undefined') return false;
-  const coarsePrimary = window.matchMedia('(pointer: coarse)').matches;
-  const noHover = window.matchMedia('(hover: none)').matches;
-  const hasFinePointer = window.matchMedia('(any-pointer: fine)').matches;
   const ua = navigator.userAgent || '';
-  const mobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet/i.test(ua);
+  const mobileUa =
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet|Silk|Kindle/i.test(
+      ua
+    );
+  const uaDataMobile =
+    (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile ===
+    true;
   const ipadDesktopMode =
     navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
-  if (hasFinePointer && !mobileUa && !ipadDesktopMode) return false;
-  return (coarsePrimary && noHover) || mobileUa || ipadDesktopMode;
+  const coarsePrimary = window.matchMedia('(pointer: coarse)').matches;
+  const noHover = window.matchMedia('(hover: none)').matches;
+  // Also block mobile/phone viewports and mobile emulators (portrait or compact landscape)
+  const narrowViewport = window.innerWidth < 860 || window.innerHeight < 460;
+
+  return (
+    mobileUa ||
+    uaDataMobile ||
+    ipadDesktopMode ||
+    (coarsePrimary && noHover) ||
+    narrowViewport
+  );
 }
 
 function formatTimer(seconds: number): string {
@@ -127,12 +143,12 @@ function SegmentedGauge({
   label,
   value,
   fillClass,
-  statusText,
+  valueClass = 'text-white',
 }: {
   label: string;
   value: number;
   fillClass: string;
-  statusText?: string;
+  valueClass?: string;
 }) {
   const filled = Math.ceil((Math.max(0, Math.min(100, value)) / 100) * 10);
   return (
@@ -148,8 +164,8 @@ function SegmentedGauge({
           />
         ))}
       </div>
-      <span className="font-mono-tabular text-[11px] font-extrabold text-white">
-        {statusText ?? `${value}%`}
+      <span className={`font-mono-tabular w-9 text-right text-[11px] font-extrabold ${valueClass}`}>
+        {value}%
       </span>
     </div>
   );
@@ -255,7 +271,138 @@ function BouncyArcadeBanner({
   );
 }
 
+function MobileBlockedScreen({
+  lang,
+  onChangeLanguage,
+}: {
+  lang: Language;
+  onChangeLanguage: (nextLang: Language) => void;
+}) {
+  const t = UI_COPY[lang];
+  return (
+    <div className="fixed inset-0 flex flex-col items-center justify-center overflow-y-auto bg-[#060913] px-5 py-8 text-slate-100 select-none">
+      <div
+        className="pointer-events-none fixed inset-0"
+        style={{
+          background:
+            'radial-gradient(circle at 50% 22%, rgba(249,115,22,0.14) 0%, rgba(15,23,42,0.35) 45%, rgba(6,9,19,0.96) 100%)',
+        }}
+      />
+      <div className="relative z-10 flex w-full max-w-md flex-col items-center">
+        <img
+          src="/SpacePizzaLogo.png"
+          alt="Space Pizza"
+          className="mb-5 h-auto w-[230px] max-w-[78vw] object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.85)]"
+        />
+        <div className="arcade-frame w-full overflow-hidden">
+          <div className="arcade-header-amber flex items-center justify-between px-4 py-2">
+            <span className="font-display flex items-center gap-2 text-xs font-black tracking-[0.16em]">
+              <Monitor className="h-4 w-4" />
+              {t.kbRequiredBadge}
+            </span>
+            <span className="font-mono-tabular text-[10px] font-black tracking-wider">
+              {t.kbNoTouch}
+            </span>
+          </div>
+          <div className="p-5 text-center sm:p-6">
+            <div className="mb-3.5 flex justify-center">
+              <LanguageFlagToggle lang={lang} onChange={onChangeLanguage} variant="dual" />
+            </div>
+            <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center border border-amber-400/50 bg-amber-500/12 text-amber-300">
+              <Monitor className="h-6 w-6" />
+            </div>
+            <h1 className="font-display text-lg font-black tracking-wide text-white sm:text-xl">
+              {t.kbHeading}
+            </h1>
+            <p className="mt-2.5 text-sm leading-relaxed text-slate-300">{t.kbDesc}</p>
+            <div className="mt-4 border border-sky-400/35 bg-[#070e1d] px-3.5 py-3 text-xs leading-relaxed text-slate-200">
+              {t.kbHintPrefix} <span className="font-bold text-amber-300">Space Pizza</span>{' '}
+              {t.kbHintSuffix}
+            </div>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2 font-mono-tabular text-[11px] font-bold text-slate-400">
+              <span className="border border-slate-700 bg-[#050812] px-2 py-0.5 text-slate-200">
+                {t.kbKeysMove}
+              </span>
+              <span className="border border-slate-700 bg-[#050812] px-2 py-0.5 text-slate-200">
+                {t.kbKeysThrust}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
+  const [lang, setLangState] = useState<Language>(() => getLanguage());
+  const [isMobileBlocked, setIsMobileBlocked] = useState<boolean>(() =>
+    detectMobileOrUnsupportedViewport()
+  );
+
+  const handleChangeLanguage = useCallback((nextLang: Language) => {
+    setLanguage(nextLang);
+    setLangState(nextLang);
+  }, []);
+
+  // Passive Syn-Labs TV-Dashboard wake beacon (throttled 1x per session)
+  useEffect(() => {
+    sendSynLabsWakeBeacon();
+  }, []);
+
+  // Re-evaluate on viewport resize, orientation change, or pointer capability change
+  useEffect(() => {
+    const syncDeviceType = () => {
+      setIsMobileBlocked(detectMobileOrUnsupportedViewport());
+    };
+    const coarseMq = window.matchMedia('(pointer: coarse)');
+    const hoverMq = window.matchMedia('(hover: none)');
+    coarseMq.addEventListener?.('change', syncDeviceType);
+    hoverMq.addEventListener?.('change', syncDeviceType);
+    window.addEventListener('resize', syncDeviceType);
+    window.addEventListener('orientationchange', syncDeviceType);
+    return () => {
+      coarseMq.removeEventListener?.('change', syncDeviceType);
+      hoverMq.removeEventListener?.('change', syncDeviceType);
+      window.removeEventListener('resize', syncDeviceType);
+      window.removeEventListener('orientationchange', syncDeviceType);
+    };
+  }, []);
+
+  return (
+    <>
+      {isMobileBlocked ? (
+        <MobileBlockedScreen lang={lang} onChangeLanguage={handleChangeLanguage} />
+      ) : (
+        <SpacePizzaDesktopGame lang={lang} onChangeLanguage={handleChangeLanguage} />
+      )}
+      {/* Permanent tiny SynLabs badge in the bottom-right corner next to the radar */}
+      <a
+        href="https://hj-wuethrich.cv"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="SynLabs · hj-wuethrich.cv"
+        aria-label="SynLabs — hj-wuethrich.cv"
+        className="fixed bottom-3 right-2.5 z-40 block opacity-75 transition-opacity hover:opacity-100"
+      >
+        <img
+          src="/SynLabsLogo.png"
+          alt="SynLabs"
+          draggable={false}
+          className="block h-[14px] w-auto origin-right scale-x-[0.67] object-contain drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]"
+        />
+      </a>
+    </>
+  );
+}
+
+function SpacePizzaDesktopGame({
+  lang,
+  onChangeLanguage: handleChangeLanguage,
+}: {
+  lang: Language;
+  onChangeLanguage: (nextLang: Language) => void;
+}) {
   const mount3DRef = useRef<HTMLDivElement | null>(null);
   const canvas2DRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<SpacePizzaScene3D | null>(null);
@@ -274,18 +421,8 @@ export default function App() {
     enabled: boolean;
     playing: boolean;
   }>({ ready: false, enabled: true, playing: false });
-  const [isTouchOnlyDevice, setIsTouchOnlyDevice] = useState<boolean>(() =>
-    detectTouchOnlyDevice()
-  );
-  const [keyboardDetected, setKeyboardDetected] = useState(false);
   const [playerGender, setPlayerGender] = useState<PlayerGender>(() => loadPlayerGender());
-  const [lang, setLangState] = useState<Language>(() => getLanguage());
   const [webglLost, setWebglLost] = useState(false);
-
-  const handleChangeLanguage = useCallback((nextLang: Language) => {
-    setLanguage(nextLang);
-    setLangState(nextLang);
-  }, []);
 
   const handleSelectPlayerGender = useCallback(
     (gender: PlayerGender) => {
@@ -304,23 +441,6 @@ export default function App() {
     }
     audioRef.current.unlock();
     musicRef.current?.unlockAndPlayIfReady();
-  }, []);
-
-  // Keep touch-only device check synced on viewport/pointer changes
-  useEffect(() => {
-    const syncDeviceType = () => {
-      setIsTouchOnlyDevice(detectTouchOnlyDevice());
-    };
-    const coarseMq = window.matchMedia('(pointer: coarse)');
-    const hoverMq = window.matchMedia('(hover: none)');
-    coarseMq.addEventListener?.('change', syncDeviceType);
-    hoverMq.addEventListener?.('change', syncDeviceType);
-    window.addEventListener('resize', syncDeviceType);
-    return () => {
-      coarseMq.removeEventListener?.('change', syncDeviceType);
-      hoverMq.removeEventListener?.('change', syncDeviceType);
-      window.removeEventListener('resize', syncDeviceType);
-    };
   }, []);
 
   // Initialize persistent background music player (Menu track in menu, Gaming track in-game)
@@ -396,16 +516,32 @@ export default function App() {
     [unlockAudio]
   );
 
+  // Sync worldwide Firestore Top-5 leaderboard on boot and whenever entering title/gameover
+  useEffect(() => {
+    if (hud.phase !== 'title' && hud.phase !== 'gameover') return;
+    let active = true;
+    void fetchGlobalHighscores().then((board) => {
+      if (active) setHighscores(board);
+    });
+    return () => {
+      active = false;
+    };
+  }, [hud.phase]);
+
   const handleSaveHighscore = useCallback((initials: string, rankTitle: string): string => {
     const w = worldRef.current;
-    const { board, savedId } = saveHighscore({
+    const entry = {
       initials,
       score: w.score,
       deliveries: w.deliveries,
       shiftShort: w.shift.shortName,
       rankTitle,
-    });
+    };
+    const { board, savedId } = saveHighscore(entry);
     setHighscores(board);
+    void submitGlobalHighscore(entry, savedId).then(({ board: globalBoard }) => {
+      setHighscores(globalBoard);
+    });
     return savedId;
   }, []);
 
@@ -437,11 +573,6 @@ export default function App() {
   // Keyboard bindings
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // Any physical keyboard press immediately unlocks the game on tablets with an attached keyboard
-      if (e.code && e.code !== 'Unidentified') {
-        setKeyboardDetected(true);
-      }
-
       if (e.repeat && (e.code === 'KeyC' || e.code === 'KeyP' || e.code === 'Escape')) {
         return;
       }
@@ -850,47 +981,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Smartphone / Tablet Without Hardware Keyboard Notice */}
-      {isTouchOnlyDevice && !keyboardDetected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060913]/92 p-5">
-          <div className="arcade-frame w-full max-w-md overflow-hidden">
-            <div className="arcade-header-amber flex items-center justify-between px-4 py-2">
-              <span className="font-display flex items-center gap-2 text-xs font-black tracking-[0.16em]">
-                <Keyboard className="h-4 w-4" />
-                {t.kbRequiredBadge}
-              </span>
-              <span className="font-mono-tabular text-[10px] font-black tracking-wider">
-                {t.kbNoTouch}
-              </span>
-            </div>
-            <div className="p-5 text-center sm:p-6">
-              <div className="mb-3 flex justify-center">
-                <LanguageFlagToggle lang={lang} onChange={handleChangeLanguage} variant="dual" />
-              </div>
-              <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center border border-amber-400/45 bg-amber-500/12 text-amber-300">
-                <Keyboard className="h-6 w-6" />
-              </div>
-              <h2 className="font-display text-lg font-black tracking-wide text-white sm:text-xl">
-                {t.kbHeading}
-              </h2>
-              <p className="mt-2.5 text-sm leading-relaxed text-slate-300">{t.kbDesc}</p>
-              <div className="mt-4 border border-sky-400/30 bg-[#070e1d] px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
-                {t.kbHintPrefix} <span className="font-bold text-amber-300">Space Pizza</span>{' '}
-                {t.kbHintSuffix}
-              </div>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2 font-mono-tabular text-[11px] font-bold text-slate-400">
-                <span className="border border-slate-700 bg-[#050812] px-2 py-0.5 text-slate-200">
-                  {t.kbKeysMove}
-                </span>
-                <span className="border border-slate-700 bg-[#050812] px-2 py-0.5 text-slate-200">
-                  {t.kbKeysThrust}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ===================================================================== */}
       {/* FLOATING RETRO-ARCADE COCKPIT HUD (Unmistakable Game Visor Framing)   */}
       {/* ===================================================================== */}
@@ -919,21 +1009,12 @@ export default function App() {
           {/* LOWER FLOOR ENERGY FIELD WARNING: Bottom edge glows red when skimming dangerously close to the red grid */}
           {hud.floorDanger > 0.02 && (
             <div
-              className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex flex-col items-center justify-end transition-opacity duration-100"
+              className="pointer-events-none fixed inset-x-0 bottom-0 z-10 transition-opacity duration-100"
               style={{
                 height: `${Math.round(14 + hud.floorDanger * 22)}vh`,
                 background: `linear-gradient(to top, rgba(220, 38, 38, ${(0.2 + hud.floorDanger * 0.62).toFixed(3)}) 0%, rgba(185, 28, 28, ${(hud.floorDanger * 0.32).toFixed(3)}) 50%, rgba(185, 28, 28, 0) 100%)`,
               }}
-            >
-              {hud.floorDanger > 0.3 && (
-                <div
-                  className="mb-16 border border-red-400/85 bg-red-950/90 px-3 py-0.5 font-display text-[11px] font-black tracking-[0.2em] text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.65)]"
-                  style={{ opacity: Math.min(1, (hud.floorDanger - 0.3) * 2.0) }}
-                >
-                  {t.dangerFloor}
-                </div>
-              )}
-            </div>
+            />
           )}
 
           {/* ================================================================= */}
@@ -941,6 +1022,15 @@ export default function App() {
           {/* ================================================================= */}
           <div className="pointer-events-none fixed inset-x-2.5 top-2.5 z-20 sm:inset-x-4 sm:top-3">
             <div className="flex flex-col items-center gap-1.5">
+              {hud.phase === 'playing' && hud.floorDanger > 0.3 && !hud.banner && (
+                <div
+                  className="border border-red-400/85 bg-red-950/90 px-3 py-0.5 font-display text-[11px] font-black tracking-[0.2em] text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.65)]"
+                  style={{ opacity: Math.min(1, (hud.floorDanger - 0.3) * 2.0) }}
+                >
+                  {t.dangerFloor}
+                </div>
+              )}
+
               {hud.phase === 'playing' && hud.policeChasing && (
                 <div className="arcade-frame-danger w-full max-w-[360px] overflow-hidden">
                   <div className="arcade-hazard-police h-1.5 w-full" />
@@ -972,6 +1062,29 @@ export default function App() {
                   </div>
                 </div>
               )}
+
+              {hud.phase === 'playing' &&
+                (hud.garageStatus !== 'none' || hud.hull <= 20) &&
+                !hud.banner && (
+                  <div
+                    className={`hud-visor flex items-center gap-1.5 px-3 py-0.5 font-mono-tabular text-[11px] font-extrabold tracking-wider ${
+                      hud.garageStatus === 'ready'
+                        ? 'border-emerald-400/80 text-emerald-300'
+                        : hud.garageStatus === 'ordered'
+                          ? 'border-amber-400/75 text-amber-300'
+                          : 'border-sky-400/75 text-sky-300'
+                    }`}
+                  >
+                    <Wrench className="h-3.5 w-3.5" />
+                    <span>
+                      {hud.garageStatus === 'ready'
+                        ? t.garPartReady
+                        : hud.garageStatus === 'ordered'
+                          ? `GAR: +${hud.deliveriesToNextShift} ${hud.deliveriesToNextShift === 1 ? t.pizzaSingular : t.pizzaPlural}`
+                          : t.garOrderPart}
+                    </span>
+                  </div>
+                )}
 
               {hud.phase === 'playing' &&
                 hud.padDirectlyBelowId !== null &&
@@ -1156,32 +1269,16 @@ export default function App() {
                               ? 'bg-amber-400'
                               : 'bg-sky-400'
                     }
-                    statusText={
+                    valueClass={
                       hud.boostActive
-                        ? `${t.keyBoost} ${hud.fuel}%`
+                        ? 'text-cyan-300'
                         : hud.refueling
-                          ? `${t.refuelingWord} ${hud.fuel}%`
-                          : `${hud.fuel}%`
+                          ? 'text-sky-300'
+                          : hud.fuel <= 20
+                            ? 'text-red-400'
+                            : 'text-white'
                     }
                   />
-                )}
-                {(hud.garageStatus !== 'none' || hud.hull <= 20) && (
-                  <span
-                    className={`flex items-center gap-1 font-mono-tabular text-[10px] font-extrabold whitespace-nowrap ${
-                      hud.garageStatus === 'ready'
-                        ? 'text-emerald-300'
-                        : hud.garageStatus === 'ordered'
-                          ? 'text-amber-300'
-                          : 'text-sky-300'
-                    }`}
-                  >
-                    <Wrench className="h-3 w-3" />
-                    {hud.garageStatus === 'ready'
-                      ? t.garPartReady
-                      : hud.garageStatus === 'ordered'
-                        ? `GAR: +${hud.deliveriesToNextShift} ${hud.deliveriesToNextShift === 1 ? t.pizzaSingular : t.pizzaPlural}`
-                        : t.garOrderPart}
-                  </span>
                 )}
               </div>
 
@@ -1372,8 +1469,8 @@ export default function App() {
             </div>
           </div>
 
-          {/* BOTTOM-RIGHT: Frameless Circular Orbital Radar (no box border, no header text!) */}
-          <div className="pointer-events-none fixed bottom-2.5 right-2.5 z-20 h-[156px] w-[156px] sm:right-3.5 sm:h-[188px] sm:w-[188px]">
+          {/* BOTTOM-RIGHT: Frameless Circular Orbital Radar (lifted slightly above tiny SynLabs corner badge) */}
+          <div className="pointer-events-none fixed bottom-7 right-2.5 z-20 h-[156px] w-[156px] sm:right-3.5 sm:h-[188px] sm:w-[188px]">
             <canvas ref={canvas2DRef} className="block h-full w-full" />
           </div>
         </>

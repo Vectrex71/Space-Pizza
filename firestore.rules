@@ -1,0 +1,50 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened global primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    // Strict schema blueprint matching firebase-blueprint.json Highscore entity
+    function isValidHighscore(data) {
+      return data.keys().hasAll(['initials', 'score', 'deliveries', 'shiftShort', 'rankTitle', 'createdAt'])
+        && data.keys().hasOnly(['initials', 'score', 'deliveries', 'shiftShort', 'rankTitle', 'createdAt'])
+        && data.initials is string
+        && data.initials.size() == 3
+        && data.initials.matches('^[A-Z0-9]{3}$')
+        && data.score is int
+        && data.score >= 1
+        && data.score <= 250000
+        && data.deliveries is int
+        && data.deliveries >= 0
+        && data.deliveries <= 500
+        && data.shiftShort is string
+        && data.shiftShort.size() >= 1
+        && data.shiftShort.size() <= 24
+        && data.rankTitle is string
+        && data.rankTitle.size() >= 1
+        && data.rankTitle.size() <= 40
+        && data.createdAt == request.time;
+    }
+
+    // Public, append-only global arcade leaderboard (no PII, bounded Top-100 queries only)
+    match /highscores/{scoreId} {
+      allow get: if isValidId(scoreId) && resource.data.score > 0;
+      allow list: if request.query.limit <= 100 && resource.data.score > 0;
+      allow create: if isValidId(scoreId) && isValidHighscore(incoming());
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
