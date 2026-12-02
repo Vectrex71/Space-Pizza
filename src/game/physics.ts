@@ -1,5 +1,7 @@
 import {
+  GOODIE_SPAWN_SPOTS,
   WORLD_BOUNDS,
+  createInitialGoodies,
   createInitialMeteors,
   createInitialObstacles,
   createInitialPlatforms,
@@ -10,11 +12,20 @@ import {
   getPlatformHouseTransform,
 } from './levelData';
 import {
+  COLD_PIZZA_REVIEWS,
+  getOrderPizzaName,
+  getPlatformName,
+  getShiftDisplay,
+} from './i18n';
+import { PORTRAITS } from './portraits';
+import {
   getShiftForDeliveries,
   pickUpgradeChoices,
   type UpgradeOption,
 } from './shifts';
 import type {
+  FuelRescueState,
+  GoodieKind,
   HudSnapshot,
   InputState,
   ObstacleState,
@@ -41,25 +52,39 @@ export interface PhysicsEvents {
   gearAutoChanged: boolean;
   garageOrder: boolean;
   garageRepaired: boolean;
+  goodieCollected: { kind: GoodieKind; x: number; y: number; z: number } | null;
 }
 
 const SHIP_DECK_OFFSET_Y = 1.05; // Distance from ship origin to bottom of landing pads
 const SAFE_LANDING_VY = 7.4;
 const SAFE_LANDING_H_SPEED = 9.5;
+export const EMERGENCY_REFUEL_COST = 80; // Tip credits charged by Tankwart Ben's emergency tanker truck
+
+function createInitialFuelRescue(): FuelRescueState {
+  return {
+    stage: 'idle',
+    padId: null,
+    canAfford: false,
+    cost: EMERGENCY_REFUEL_COST,
+    timer: 0,
+    x: 0,
+    y: -120,
+    z: 0,
+    yaw: 0,
+    startX: 0,
+    startY: -120,
+    startZ: 0,
+    hoverX: 0,
+    hoverY: -120,
+    hoverZ: 0,
+    beaconPhase: 0,
+  };
+}
 const STARTING_LIVES = 3;
 const STARTING_STARS = 5;
 const MAX_POLICE_WARNINGS = 3;
 const POLICE_FINE_AMOUNT = 150;
 const WRECK_DURATION_SEC = 1.9;
-
-const COLD_PIZZA_REVIEWS = [
-  '„Kälter als der Pluto! Nie wieder!“',
-  '„Der Käse ist zu Eis gefroren!“',
-  '„Mein Mikrowellen-Reaktor streikt — 1 Stern!“',
-  '„Die Salami klirrt wie Mondglas!“',
-  '„Luigi, dein Bote parkt wohl im Nebel!“',
-  '„Bestellt: Heiss. Geliefert: Tiefkühl!“',
-];
 
 let nextBannerId = 1;
 
@@ -85,6 +110,7 @@ export function createInitialWorld(autoGear = true): WorldState {
       forwardSpool: 0,
       reverseSpool: 0,
       downSpool: 0,
+      boostSpool: 0,
       gearDeployed: true,
       gearAnim: 1,
       landedPadId: startPad.id,
@@ -101,6 +127,8 @@ export function createInitialWorld(autoGear = true): WorldState {
     meteors: createInitialMeteors(),
     traffic: createInitialTraffic(),
     police: createInitialPolice(),
+    fuelRescue: createInitialFuelRescue(),
+    goodies: createInitialGoodies(),
     order: createPizzaOrder(1, 1, 0, 0, 0, true, platforms),
     shift: initialShift,
     garage: {
@@ -154,7 +182,11 @@ export function resetRun(world: WorldState, startImmediately = true): void {
       title: `Bestellung #1: ${world.order.pizzaName}`,
       detail: `Abflug von BASE nach ${target.code} (${target.name})`,
       bonusText: `${world.order.timeLimit}s Lieferzeit`,
+      titleEn: `Order #1: ${getOrderPizzaName(world.order.pizzaName, 'en')}`,
+      detailEn: `Depart BASE for ${target.code} (${getPlatformName(target, 'en')})`,
+      bonusTextEn: `${world.order.timeLimit}s delivery window`,
       kind: 'pickup',
+      portrait: PORTRAITS.koch,
       expiresAt: world.elapsed + 4.2,
     };
   }
@@ -174,12 +206,15 @@ export function applyUpgradeAndResume(
     world.order.timeRemaining = world.order.timeLimit;
   }
   world.ship.fuel = 100;
+  world.fuelRescue = createInitialFuelRescue();
   world.pendingUpgrades = [];
   world.phase = 'playing';
 
   const nextPadId =
     world.order.phase === 'pickup' ? world.order.pickupPadId : world.order.targetPadId;
   const nextPad = getPlatformById(nextPadId, world.platforms);
+  const nextPadNameEn = getPlatformName(nextPad, 'en');
+  const shiftEn = getShiftDisplay(world.shift, 'en').name;
   const partReadyNote = world.garage.status === 'ready';
   world.banner = {
     id: nextBannerId++,
@@ -196,7 +231,21 @@ export function applyUpgradeAndResume(
       : world.shift.fuelEnabled
         ? 'Tank voll · 100%'
         : 'Upgrade installiert',
+    titleEn: partReadyNote
+      ? `${shiftEn} · Spare part ready at GAR!`
+      : `${shiftEn} active!`,
+    detailEn: partReadyNote
+      ? `Your spare part arrived — head to Orbital Garage (GAR)!`
+      : world.order.phase === 'pickup'
+        ? `Next order: Pickup at ${nextPad.code} (${nextPadNameEn})`
+        : `Next order: Direct to ${nextPad.code} (${nextPadNameEn})`,
+    bonusTextEn: partReadyNote
+      ? '100% repair ready'
+      : world.shift.fuelEnabled
+        ? 'Fuel full · 100%'
+        : 'Upgrade installed',
     kind: 'delivery',
+    portrait: partReadyNote ? PORTRAITS.mechaniker : PORTRAITS.koch,
     expiresAt: world.elapsed + 5.2,
   };
 }
@@ -377,7 +426,11 @@ function crackFragileIfNeeded(world: WorldState): void {
       title: 'Calzone angeknackst!',
       detail: 'Der Fragil-Bonus (+180) ist verloren — liefere sie trotzdem ab!',
       bonusText: 'Ohne Bonus',
+      titleEn: 'Calzone cracked!',
+      detailEn: 'The fragile bonus (+180) is lost — deliver it anyway!',
+      bonusTextEn: 'No bonus',
       kind: 'warning',
+      portrait: PORTRAITS.kochBoese,
       expiresAt: world.elapsed + 2.8,
     };
   }
@@ -386,7 +439,8 @@ function crackFragileIfNeeded(world: WorldState): void {
 function triggerShipWreck(
   world: WorldState,
   reason: string,
-  events: PhysicsEvents
+  events: PhysicsEvents,
+  reasonEn?: string
 ): void {
   const { ship } = world;
   ship.hull = 0;
@@ -397,7 +451,9 @@ function triggerShipWreck(
   ship.forwardSpool = 0;
   ship.reverseSpool = 0;
   ship.downSpool = 0;
+  ship.boostSpool = 0;
   ship.refueling = false;
+  world.fuelRescue = createInitialFuelRescue();
   world.lives = Math.max(0, world.lives - 1);
   world.crashes += 1;
   world.streak = 0;
@@ -417,7 +473,14 @@ function triggerShipWreck(
         : 'Letztes Shuttle zerstört!',
     detail: reason,
     bonusText: world.lives > 0 ? 'Ersatz-Shuttle startet auf BASE…' : 'Luigi ruft an…',
+    titleEn:
+      world.lives > 0
+        ? `Shuttle wrecked! (${world.lives} ${world.lives === 1 ? 'ship' : 'ships'} left)`
+        : 'Last shuttle destroyed!',
+    detailEn: reasonEn ?? 'Severe orbital impact!',
+    bonusTextEn: world.lives > 0 ? 'Replacement shuttle launching at BASE…' : 'Luigi is calling…',
     kind: 'warning',
+    portrait: PORTRAITS.kochBoese,
     expiresAt: world.elapsed + WRECK_DURATION_SEC + 0.4,
   };
 }
@@ -439,6 +502,7 @@ function respawnShipAtPizzeria(world: WorldState, events: PhysicsEvents): void {
   ship.forwardSpool = 0;
   ship.reverseSpool = 0;
   ship.downSpool = 0;
+  ship.boostSpool = 0;
   ship.gearDeployed = true;
   ship.gearAnim = 1;
   ship.landedPadId = pizzeria.id;
@@ -450,7 +514,14 @@ function respawnShipAtPizzeria(world: WorldState, events: PhysicsEvents): void {
   ship.bumpCooldown = 1.2;
   ship.dockProgress = 0;
 
-  // Fresh hot replacement pizza loaded right at Pizzeria Vesuvio
+  // Fresh hot replacement pizza loaded right at BASE (avoiding the previous target pad)
+  const previousTargets = Array.from(
+    new Set([
+      world.order.targetPadId,
+      ...world.order.targetPadIds,
+      ...Object.keys(world.order.customerPortraits).map(Number),
+    ])
+  );
   const nextOrder = createPizzaOrder(
     world.order.orderNumber + 1,
     1,
@@ -458,7 +529,8 @@ function respawnShipAtPizzeria(world: WorldState, events: PhysicsEvents): void {
     world.deliveries,
     world.upgrades.thermoBox,
     true,
-    world.platforms
+    world.platforms,
+    previousTargets
   );
   world.order = nextOrder;
   world.phase = 'playing';
@@ -480,7 +552,11 @@ function respawnShipAtPizzeria(world: WorldState, events: PhysicsEvents): void {
     title: `Ersatz-Shuttle bereit auf BASE!`,
     detail: `Neue Pizza geladen: ${nextOrder.pizzaName} → ${targetCodes}`,
     bonusText: `${world.lives} ${world.lives === 1 ? 'Schiff' : 'Schiffe'} · ${world.stars}★`,
+    titleEn: `Replacement shuttle ready at BASE!`,
+    detailEn: `Fresh pizza loaded: ${getOrderPizzaName(nextOrder.pizzaName, 'en')} → ${targetCodes}`,
+    bonusTextEn: `${world.lives} ${world.lives === 1 ? 'ship' : 'ships'} · ${world.stars}★`,
     kind: 'pickup',
+    portrait: PORTRAITS.koch,
     expiresAt: world.elapsed + 4.0,
   };
 }
@@ -578,10 +654,17 @@ function updatePolice(world: WorldState, dt: number, events: PhysicsEvents): voi
           title: `POLIZEI-VERWARNUNG ${world.policeWarnings}/${world.maxPoliceWarnings} · BUSSE -${POLICE_FINE_AMOUNT} Cr`,
           detail:
             world.policeWarnings === 2
-              ? 'Letzte Warnung! Space-Polizei hat Pizzeria Vesuvio informiert!'
+              ? 'Letzte Warnung! Space-Polizei hat die Pizzeria-Base informiert!'
               : 'Rempler im Flugverkehr! Bei 3 Verwarnungen ist der Lappen weg!',
           bonusText: `Gesamtbusse ${world.policeFines} Cr`,
+          titleEn: `POLICE WARNING ${world.policeWarnings}/${world.maxPoliceWarnings} · FINE -${POLICE_FINE_AMOUNT} Cr`,
+          detailEn:
+            world.policeWarnings === 2
+              ? 'Final warning! Space Police notified the Pizzeria Base!'
+              : 'Traffic bump! 3 warnings and your flight license is revoked!',
+          bonusTextEn: `Total fines ${world.policeFines} Cr`,
           kind: 'warning',
+          portrait: PORTRAITS.polizei,
           expiresAt: world.elapsed + 5.2,
         };
       }
@@ -597,7 +680,11 @@ function updatePolice(world: WorldState, dt: number, events: PhysicsEvents): voi
         title: 'Space-Polizei abgehängt!',
         detail: 'Kein Strafzettel — nochmal Glück gehabt!',
         bonusText: 'Flugbahn frei',
+        titleEn: 'Space Police evaded!',
+        detailEn: 'No ticket — lucky escape!',
+        bonusTextEn: 'Airspace clear',
         kind: 'delivery',
+        portrait: PORTRAITS.polizei,
         expiresAt: world.elapsed + 3.4,
       };
     }
@@ -669,6 +756,7 @@ export function stepWorld(
     gearAutoChanged: false,
     garageOrder: false,
     garageRepaired: false,
+    goodieCollected: null,
   };
 
   if (world.phase === 'upgrade' || world.phase === 'paused') {
@@ -732,17 +820,23 @@ export function stepWorld(
   const spoolUpRate = 7.5;
   const spoolDownRate = Math.max(2.1, 3.1 - world.difficulty * 0.65);
 
+  const fuelRescueLock =
+    world.fuelRescue.stage === 'approaching' ||
+    world.fuelRescue.stage === 'refueling' ||
+    world.fuelRescue.stage === 'unaffordable';
   const outOfFuel = world.shift.fuelEnabled && ship.fuel <= 0.01;
-  const forwardCmd = outOfFuel
+  const thrustBlocked = outOfFuel || fuelRescueLock;
+  const forwardCmd = thrustBlocked
     ? 0
     : Math.max(input.forward ? 1 : 0, Math.max(0, input.analogForward));
-  const reverseCmd = outOfFuel
+  const reverseCmd = thrustBlocked
     ? 0
     : Math.max(input.reverse ? 1 : 0, Math.max(0, -input.analogForward));
   const turnCmd =
     (input.turnLeft ? 1 : 0) - (input.turnRight ? 1 : 0) - input.analogTurn;
-  const liftCmd = outOfFuel ? 0 : input.lift ? 1 : 0;
-  const downCmd = outOfFuel ? 0 : input.down ? 1 : 0;
+  const liftCmd = thrustBlocked ? 0 : input.lift ? 1 : 0;
+  const boostCmd = thrustBlocked ? 0 : input.boost ? 1 : 0;
+  const downCmd = 0;
 
   const updateSpool = (current: number, target: number) => {
     const rate = target > current ? spoolUpRate : spoolDownRate;
@@ -754,6 +848,7 @@ export function stepWorld(
   ship.downSpool = updateSpool(ship.downSpool, downCmd);
   ship.forwardSpool = updateSpool(ship.forwardSpool, forwardCmd);
   ship.reverseSpool = updateSpool(ship.reverseSpool, reverseCmd);
+  ship.boostSpool = updateSpool(ship.boostSpool, boostCmd);
 
   // Determine which platform is directly underneath the ship
   let padBelow: typeof world.platforms[number] | null = null;
@@ -813,6 +908,7 @@ export function stepWorld(
     ship.forwardSpool = 0;
     ship.reverseSpool = 0;
     ship.downSpool = 0;
+    ship.boostSpool = 0;
     ship.pitch *= Math.exp(-10 * dt);
     ship.roll *= Math.exp(-10 * dt);
 
@@ -822,7 +918,23 @@ export function stepWorld(
       ship.fuel = Math.min(100, ship.fuel + refuelRate * dt);
       ship.refueling = true;
       events.refuelTick = true;
-    } else {
+      if (ship.fuel >= 99.9) {
+        ship.fuel = 100;
+        ship.refueling = false;
+        world.banner = {
+          id: nextBannerId++,
+          title: 'TANKWART BEN: VOLLGETANKT!',
+          detail: '„Tank steht wieder auf 100% — guten Flug!“',
+          bonusText: 'Tank 100%',
+          titleEn: 'FUEL ATTENDANT BEN: FULL TANK!',
+          detailEn: '"Tank is back at 100% — fly safe!"',
+          bonusTextEn: 'Fuel 100%',
+          kind: 'delivery',
+          portrait: PORTRAITS.tankwart,
+          expiresAt: world.elapsed + 3.4,
+        };
+      }
+    } else if (world.fuelRescue.stage !== 'refueling') {
       ship.refueling = false;
     }
 
@@ -836,7 +948,7 @@ export function stepWorld(
       ship.landedPadId = null;
       ship.refueling = false;
       world.garage.visitedThisLanding = false;
-      ship.vy = 2.2;
+      ship.vy = boostCmd > 0.5 ? 3.2 : 2.2;
       ship.y += 0.18;
       if (!world.order.timerStarted && world.order.phase === 'deliver') {
         world.order.timerStarted = true;
@@ -860,7 +972,11 @@ export function stepWorld(
               title: 'GARAGE: SHUTTLE REPARIERT! 100%',
               detail: '„Ersatzteil verbaut — fliegt wieder wie am ersten Tag!“',
               bonusText: 'Rumpf 100%',
+              titleEn: 'GARAGE: SHUTTLE REPAIRED! 100%',
+              detailEn: '"Spare part installed — flies like brand new!"',
+              bonusTextEn: 'Hull 100%',
               kind: 'delivery',
+              portrait: PORTRAITS.mechaniker,
               expiresAt: world.elapsed + 4.4,
             };
           }
@@ -872,7 +988,11 @@ export function stepWorld(
               title: 'MECHANIKER: TEIL NOCH UNTERWEGS!',
               detail: `„Ist erst morgen (Schicht ${g.readyAtShiftIndex}) da — halt noch durch!“`,
               bonusText: `Noch ${remPizzas} ${remPizzas === 1 ? 'Pizza' : 'Pizzen'}`,
+              titleEn: 'MECHANIC: PART STILL IN TRANSIT!',
+              detailEn: `"Arrives tomorrow (Shift ${g.readyAtShiftIndex}) — hang in there!"`,
+              bonusTextEn: `${remPizzas} ${remPizzas === 1 ? 'pizza' : 'pizzas'} left`,
               kind: 'warning',
+              portrait: PORTRAITS.mechaniker,
               expiresAt: world.elapsed + 4.8,
             };
           } else if (ship.hull <= 20) {
@@ -884,7 +1004,11 @@ export function stepWorld(
               title: 'MECHANIKER: ERSATZTEIL BESTELLT!',
               detail: '„Nie an Lager! Dauert 1 Tag — komm nächste Schicht wieder!“',
               bonusText: `Noch ${remPizzas} ${remPizzas === 1 ? 'Pizza' : 'Pizzen'}`,
+              titleEn: 'MECHANIC: SPARE PART ORDERED!',
+              detailEn: '"Never in stock! Takes 1 day — come back next shift!"',
+              bonusTextEn: `${remPizzas} ${remPizzas === 1 ? 'pizza' : 'pizzas'} left`,
               kind: 'pickup',
+              portrait: PORTRAITS.mechaniker,
               expiresAt: world.elapsed + 5.2,
             };
           } else {
@@ -894,7 +1018,11 @@ export function stepWorld(
               title: 'MECHANIKER: „NOCH ZU GANZ!“',
               detail: '„Komm wieder, wenn dein Schiff mindestens 80% kaputt ist!“',
               bonusText: `Aktuell ${damagePct}% kaputt`,
+              titleEn: 'MECHANIC: "NOT BROKEN ENOUGH!"',
+              detailEn: '"Come back when your shuttle is at least 80% wrecked!"',
+              bonusTextEn: `Currently ${damagePct}% damaged`,
               kind: 'warning',
+              portrait: PORTRAITS.mechaniker,
               expiresAt: world.elapsed + 4.5,
             };
           }
@@ -913,16 +1041,25 @@ export function stepWorld(
           const destNames = order.targetPadIds
             .map((id) => getPlatformById(id, world.platforms).code)
             .join(' + ');
+          const primaryTarget = getPlatformById(order.targetPadId, world.platforms);
           world.banner = {
             id: nextBannerId++,
             title: `Heisse Pizza geladen: ${order.pizzaName}`,
             detail: order.isVipDouble
               ? `VIP-Doppelziel: ${destNames} (Reihenfolge frei)`
-              : `Ziel: ${destNames} (${getPlatformById(order.targetPadId, world.platforms).name})`,
+              : `Ziel: ${destNames} (${primaryTarget.name})`,
             bonusText: order.isFragile
               ? `${Math.ceil(order.timeRemaining)}s · Fragil +180`
               : `${Math.ceil(order.timeRemaining)}s Zeitfenster`,
+            titleEn: `Hot pizza loaded: ${getOrderPizzaName(order.pizzaName, 'en')}`,
+            detailEn: order.isVipDouble
+              ? `VIP Double Drop: ${destNames} (any order)`
+              : `Target: ${destNames} (${getPlatformName(primaryTarget, 'en')})`,
+            bonusTextEn: order.isFragile
+              ? `${Math.ceil(order.timeRemaining)}s · Fragile +180`
+              : `${Math.ceil(order.timeRemaining)}s window`,
             kind: 'pickup',
+            portrait: PORTRAITS.koch,
             expiresAt: world.elapsed + 3.8,
           };
         }
@@ -930,6 +1067,8 @@ export function stepWorld(
         ship.dockProgress += dt * 2.1;
         if (ship.dockProgress >= 1) {
           ship.dockProgress = 0;
+          const deliveredCustomerPortrait =
+            order.customerPortraits[pad.id] ?? '/Kunde01.jpg';
           // Remove this delivered pad from remaining targets
           order.targetPadIds = order.targetPadIds.filter((id) => id !== pad.id);
 
@@ -944,7 +1083,11 @@ export function stepWorld(
               title: 'VIP-Stopp 1/2 geliefert! +180',
               detail: `Weiter zu ${nextStop.code} (${nextStop.name})`,
               bonusText: `${Math.ceil(order.timeRemaining)}s übrig`,
+              titleEn: 'VIP Stop 1/2 delivered! +180',
+              detailEn: `Continue to ${nextStop.code} (${getPlatformName(nextStop, 'en')})`,
+              bonusTextEn: `${Math.ceil(order.timeRemaining)}s left`,
               kind: 'delivery',
+              portrait: deliveredCustomerPortrait,
               expiresAt: world.elapsed + 3.6,
             };
           } else {
@@ -986,6 +1129,9 @@ export function stepWorld(
               world.difficulty = Math.max(0.05, world.difficulty - 0.04);
             }
 
+            const previousTargets = Array.from(
+              new Set([pad.id, ...Object.keys(order.customerPortraits).map(Number)])
+            );
             const isShiftMilestone = world.deliveries % 5 === 0;
             if (isShiftMilestone) {
               const nextShift = getShiftForDeliveries(world.deliveries);
@@ -1006,7 +1152,8 @@ export function stepWorld(
                 world.deliveries,
                 world.upgrades.thermoBox,
                 false,
-                world.platforms
+                world.platforms,
+                previousTargets
               );
               world.phase = 'upgrade';
               events.shiftMilestone = true;
@@ -1020,7 +1167,8 @@ export function stepWorld(
               world.deliveries,
               world.upgrades.thermoBox,
               false,
-              world.platforms
+              world.platforms,
+              previousTargets
             );
             world.order = nextOrder;
 
@@ -1038,6 +1186,13 @@ export function stepWorld(
                 : tipBonus > 0
                   ? `Heiss-Trinkgeld +${tipBonus}`
                   : `Serie x${world.streak}`;
+            const bonusLabelEn = recoveredStar
+              ? `★ +1 Star recovered! (${world.stars}/5★)`
+              : fragileBonus > 0
+                ? `Fragile Bonus +${fragileBonus}`
+                : tipBonus > 0
+                  ? `Hot Tip +${tipBonus}`
+                  : `Streak x${world.streak}`;
 
             world.banner = {
               id: nextBannerId++,
@@ -1049,13 +1204,90 @@ export function stepWorld(
                   ? `Neue Order #${nextOrder.orderNumber}: Abholung bei ${nextPadLabel}`
                   : `Neue Order #${nextOrder.orderNumber}: Direkt nach ${nextPadLabel}`,
               bonusText: bonusLabel,
+              titleEn: recoveredStar
+                ? `★★★★★ Top Rating! +${totalEarned}`
+                : `Delivered! +${totalEarned} pts`,
+              detailEn:
+                nextOrder.phase === 'pickup'
+                  ? `New Order #${nextOrder.orderNumber}: Pickup at ${nextPadLabel}`
+                  : `New Order #${nextOrder.orderNumber}: Direct to ${nextPadLabel}`,
+              bonusTextEn: bonusLabelEn,
               kind: 'delivery',
+              portrait: deliveredCustomerPortrait,
               expiresAt: world.elapsed + 4.4,
             };
           }
         }
       } else if (!pad.isGarage) {
         ship.dockProgress = 0;
+      }
+
+      // Stranded out of fuel on a non-fuel platform? Dispatch Tankwart Ben's emergency Tankwagen!
+      if (
+        world.phase === 'playing' &&
+        world.shift.fuelEnabled &&
+        !pad.hasFuelPump &&
+        ship.landedPadId !== null &&
+        ship.fuel <= 0.01 &&
+        ship.dockProgress <= 0.01 &&
+        world.fuelRescue.stage === 'idle'
+      ) {
+        const house = getPlatformHouseTransform(pad);
+        const hLen = Math.max(0.001, Math.hypot(house.localX, house.localZ));
+        const oppX = -house.localX / hLen;
+        const oppZ = -house.localZ / hLen;
+        const hoverDist = pad.radius + 2.45;
+        const hoverX = pad.x + oppX * hoverDist;
+        const hoverY = pad.y + 1.65;
+        const hoverZ = pad.z + oppZ * hoverDist;
+        const startX = hoverX + oppX * 32;
+        const startY = hoverY + 10.5;
+        const startZ = hoverZ + oppZ * 32;
+        const canAfford = world.totalTips >= EMERGENCY_REFUEL_COST;
+
+        const fr = world.fuelRescue;
+        fr.stage = 'approaching';
+        fr.padId = pad.id;
+        fr.canAfford = canAfford;
+        fr.cost = EMERGENCY_REFUEL_COST;
+        fr.timer = 0;
+        fr.startX = startX;
+        fr.startY = startY;
+        fr.startZ = startZ;
+        fr.hoverX = hoverX;
+        fr.hoverY = hoverY;
+        fr.hoverZ = hoverZ;
+        fr.x = startX;
+        fr.y = startY;
+        fr.z = startZ;
+        fr.yaw = Math.atan2(-(ship.x - startX), -(ship.z - startZ));
+        fr.beaconPhase = 0;
+
+        world.banner = canAfford
+          ? {
+              id: nextBannerId++,
+              title: 'TANK LEER — TANKWAGEN UNTERWEGS!',
+              detail: `„Kein Sprit mehr? Ben kommt mit dem Tankwagen vorbei!“`,
+              bonusText: `Kosten: -${EMERGENCY_REFUEL_COST} Cr Trinkgeld`,
+              titleEn: 'OUT OF FUEL — TANKER TRUCK INBOUND!',
+              detailEn: `"Dry tank? Ben is flying in with the fuel tanker!"`,
+              bonusTextEn: `Fee: -${EMERGENCY_REFUEL_COST} Cr Tips`,
+              kind: 'warning',
+              portrait: PORTRAITS.tankwart,
+              expiresAt: world.elapsed + 4.5,
+            }
+          : {
+              id: nextBannerId++,
+              title: 'TANK LEER — NOTFALL-TANKWAGEN KOMMT!',
+              detail: `„Notfüllung kostet ${EMERGENCY_REFUEL_COST} Cr Trinkgeld — du hast nur ${world.totalTips} Cr!“`,
+              bonusText: 'ZU WENIG TRINKGELD!',
+              titleEn: 'OUT OF FUEL — EMERGENCY TANKER INBOUND!',
+              detailEn: `"Emergency refill costs ${EMERGENCY_REFUEL_COST} Cr tips — you only have ${world.totalTips} Cr!"`,
+              bonusTextEn: 'NOT ENOUGH TIPS!',
+              kind: 'warning',
+              portrait: PORTRAITS.tankwart,
+              expiresAt: world.elapsed + 4.5,
+            };
       }
     }
   } else {
@@ -1068,25 +1300,15 @@ export function stepWorld(
       world.order.timerStarted = true;
     }
 
-    // Consume fuel while firing engines (starting Shift 2)
+    // Consume fuel while firing engines (Shift Turbo Boost burns significantly more fuel!)
     if (world.shift.fuelEnabled) {
       const burn =
         (ship.liftSpool * 2.4 +
           (ship.forwardSpool + ship.reverseSpool) * 1.45 +
-          ship.downSpool * 0.9) *
+          ship.downSpool * 0.9 +
+          ship.boostSpool * 6.2) *
         fuelBurnMult;
-      const prevFuel = ship.fuel;
       ship.fuel = Math.max(0, ship.fuel - burn * dt);
-      if (prevFuel > 18 && ship.fuel <= 18) {
-        world.banner = {
-          id: nextBannerId++,
-          title: 'Treibstoff knapp!',
-          detail: 'Flieg zur Tankstelle (TANK)!',
-          bonusText: `${Math.round(ship.fuel)}% Tank`,
-          kind: 'warning',
-          expiresAt: world.elapsed + 3.2,
-        };
-      }
     }
 
     // Yaw rotation with angular inertia
@@ -1098,8 +1320,10 @@ export function stepWorld(
     const fwdX = -Math.sin(ship.yaw);
     const fwdZ = -Math.cos(ship.yaw);
 
-    // Apply horizontal thrust + solar wind gust
-    const netHorizThrust = (ship.forwardSpool - ship.reverseSpool) * horizPower;
+    // Apply horizontal thrust + Shift turbo afterburner + solar wind gust
+    const boostForwardThrust = ship.boostSpool * 12.2 * brakeMult;
+    const netHorizThrust =
+      (ship.forwardSpool - ship.reverseSpool) * horizPower + boostForwardThrust;
     ship.vx += (fwdX * netHorizThrust + world.windX) * dt;
     ship.vz += (fwdZ * netHorizThrust + world.windZ) * dt;
 
@@ -1112,7 +1336,9 @@ export function stepWorld(
       0,
       Math.min(1, (ship.y - ceilingWarnStart) / (ceilingHardMax - ceilingWarnStart))
     );
-    const effectiveLiftPower = liftPower * (1 - Math.pow(ceilingRatio, 1.35) * 0.72);
+    const boostLiftMult = 1 + ship.boostSpool * 0.32;
+    const effectiveLiftPower =
+      liftPower * boostLiftMult * (1 - Math.pow(ceilingRatio, 1.35) * 0.72);
 
     // Apply vertical lift, downward thruster, and shift-scaled gravity
     const netVertAccel = ship.liftSpool * effectiveLiftPower - ship.downSpool * downPower - gravity;
@@ -1134,39 +1360,38 @@ export function stepWorld(
     ship.vz *= dragFactor;
     ship.vy *= Math.exp(-0.07 * dt);
 
-    const maxH = 19.5;
+    const maxH = 19.5 + ship.boostSpool * 9.5;
     const hSpeed = Math.hypot(ship.vx, ship.vz);
     if (hSpeed > maxH) {
       const s = maxH / hSpeed;
       ship.vx *= s;
       ship.vz *= s;
     }
-    ship.vy = Math.max(-16, Math.min(14, ship.vy));
+    ship.vy = Math.max(-16, Math.min(15.5, ship.vy));
 
     const prevY = ship.y;
     ship.x += ship.vx * dt;
     ship.y += ship.vy * dt;
     ship.z += ship.vz * dt;
 
-    const targetPitch = (ship.reverseSpool - ship.forwardSpool) * 0.24;
+    const targetPitch = (ship.reverseSpool - ship.forwardSpool) * 0.24 - ship.boostSpool * 0.14;
     const targetRoll = turnCmd * 0.28;
     ship.pitch += (targetPitch - ship.pitch) * Math.min(1, dt * 6);
     ship.roll += (targetRoll - ship.roll) * Math.min(1, dt * 6);
 
-    // Arena horizontal soft-barrier rebounds
-    if (ship.x < b.minX + margin) {
-      ship.x = b.minX + margin;
-      ship.vx = Math.abs(ship.vx) * 0.45;
-    } else if (ship.x > b.maxX - margin) {
-      ship.x = b.maxX - margin;
-      ship.vx = -Math.abs(ship.vx) * 0.45;
-    }
-    if (ship.z < b.minZ + margin) {
-      ship.z = b.minZ + margin;
-      ship.vz = Math.abs(ship.vz) * 0.45;
-    } else if (ship.z > b.maxZ - margin) {
-      ship.z = b.maxZ - margin;
-      ship.vz = -Math.abs(ship.vz) * 0.45;
+    // Circular (cylindrical) horizontal arena soft-barrier rebound (matches round red energy grid!)
+    const arenaRadius = Math.min(b.maxX, b.maxZ) - margin;
+    const radialDist = Math.hypot(ship.x, ship.z);
+    if (radialDist > arenaRadius) {
+      const nx = ship.x / radialDist;
+      const nz = ship.z / radialDist;
+      ship.x = nx * arenaRadius;
+      ship.z = nz * arenaRadius;
+      const outwardVel = ship.vx * nx + ship.vz * nz;
+      if (outwardVel > 0) {
+        ship.vx -= 1.45 * outwardVel * nx;
+        ship.vz -= 1.45 * outwardVel * nz;
+      }
     }
     // Soft altitude cap: stop upward climb cleanly without bouncing off an invisible wall
     if (ship.y >= ceilingHardMax) {
@@ -1179,7 +1404,10 @@ export function stepWorld(
         outOfFuel
           ? 'Treibstoff leer — ins rote Gefahrenfeld gestürzt!'
           : 'Ins rote Gefahrenfeld am Sektorboden gestürzt!',
-        events
+        events,
+        outOfFuel
+          ? 'Out of fuel — fell into the red danger field!'
+          : 'Crashed into the red danger field at sector floor!'
       );
       return events;
     }
@@ -1256,7 +1484,12 @@ export function stepWorld(
           events.bumpSeverity = Math.min(1, dmg / 24);
           crackFragileIfNeeded(world);
           if (ship.hull <= 0) {
-            triggerShipWreck(world, `In das Häuschen auf ${p.code} (${p.name}) geprallt!`, events);
+            triggerShipWreck(
+              world,
+              `In das Häuschen auf ${p.code} (${p.name}) geprallt!`,
+              events,
+              `Crashed into the building on ${p.code} (${getPlatformName(p, 'en')})!`
+            );
             return events;
           } else if (!world.order.isFragile) {
             world.banner = {
@@ -1264,7 +1497,11 @@ export function stepWorld(
               title: `Häuschen auf ${p.code} gestreift!`,
               detail: `Rumpfschaden -${dmg}% · Etwas Abstand zum Haus halten`,
               bonusText: `Rumpf ${ship.hull}%`,
+              titleEn: `Scraped building on ${p.code}!`,
+              detailEn: `Hull damage -${dmg}% · Keep clearance from structures`,
+              bonusTextEn: `Hull ${ship.hull}%`,
               kind: 'warning',
+              portrait: PORTRAITS.kochBoese,
               expiresAt: world.elapsed + 2.2,
             };
           }
@@ -1300,6 +1537,35 @@ export function stepWorld(
           ship.downSpool = 0;
           ship.landedPadId = p.id;
           events.touchdown = true;
+          if (p.hasFuelPump) {
+            if (world.shift.fuelEnabled && ship.fuel < 99.9) {
+              world.banner = {
+                id: nextBannerId++,
+                title: 'TANKWART BEN: ZAPFSÄULE LÄUFT!',
+                detail: '„Kurz stehen bleiben — ich mache dir den Tank wieder randvoll!“',
+                bonusText: `Tank ${Math.round(ship.fuel)}%`,
+                titleEn: 'FUEL ATTENDANT BEN: PUMPING FUEL!',
+                detailEn: '"Hold still a moment — topping your tank right up!"',
+                bonusTextEn: `Fuel ${Math.round(ship.fuel)}%`,
+                kind: 'pickup',
+                portrait: PORTRAITS.tankwart,
+                expiresAt: world.elapsed + 3.2,
+              };
+            } else {
+              world.banner = {
+                id: nextBannerId++,
+                title: 'TANKWART BEN: TANK IST SCHON VOLL!',
+                detail: '„100% drin — ab zurück auf Liefertour!“',
+                bonusText: 'Tank 100%',
+                titleEn: 'FUEL ATTENDANT BEN: TANK ALREADY FULL!',
+                detailEn: '"100% topped up — back out on delivery!"',
+                bonusTextEn: 'Fuel 100%',
+                kind: 'pickup',
+                portrait: PORTRAITS.tankwart,
+                expiresAt: world.elapsed + 3.0,
+              };
+            }
+          }
           break;
         } else {
           const excess =
@@ -1324,7 +1590,8 @@ export function stepWorld(
               triggerShipWreck(
                 world,
                 'Zu hart aufgesetzt! Bremse die Sinkgeschwindigkeit mit Schub ab.',
-                events
+                events,
+                'Touchdown too hard! Slow your descent with lift thrust.'
               );
               return events;
             } else if (!world.order.isFragile) {
@@ -1333,7 +1600,11 @@ export function stepWorld(
                 title: 'Etwas zu schnell aufgesetzt!',
                 detail: `Rumpfschaden -${damage}% · Kurz Gegenschub geben`,
                 bonusText: `Rumpf ${ship.hull}%`,
+                titleEn: 'Landed a bit too hard!',
+                detailEn: `Hull damage -${damage}% · Tap lift thrust before touchdown`,
+                bonusTextEn: `Hull ${ship.hull}%`,
                 kind: 'warning',
+                portrait: PORTRAITS.kochBoese,
                 expiresAt: world.elapsed + 2.0,
               };
             }
@@ -1458,7 +1729,12 @@ export function stepWorld(
           events.bumpSeverity = 0.9;
           crackFragileIfNeeded(world);
           if (ship.hull <= 0) {
-            triggerShipWreck(world, 'Von einem glühenden Meteoriten getroffen!', events);
+            triggerShipWreck(
+              world,
+              'Von einem glühenden Meteoriten getroffen!',
+              events,
+              'Hit by a glowing meteor!'
+            );
             return events;
           } else {
             world.banner = {
@@ -1466,7 +1742,11 @@ export function stepWorld(
               title: 'Meteoriten-Treffer!',
               detail: `Rumpfschaden -${dmg}%`,
               bonusText: `Rumpf ${ship.hull}%`,
+              titleEn: 'Meteor strike!',
+              detailEn: `Hull damage -${dmg}%`,
+              bonusTextEn: `Hull ${ship.hull}%`,
               kind: 'warning',
+              portrait: PORTRAITS.kochBoese,
               expiresAt: world.elapsed + 2.2,
             };
           }
@@ -1505,7 +1785,12 @@ export function stepWorld(
           ship.hull = Math.max(0, ship.hull - dmg);
           ship.bumpCooldown = 0.65;
           if (ship.hull <= 0) {
-            triggerShipWreck(world, 'Mit einem Raum-Auto auf der Flug-Autobahn kollidiert!', events);
+            triggerShipWreck(
+              world,
+              'Mit einem Raum-Auto auf der Flug-Autobahn kollidiert!',
+              events,
+              'Collided with a flying car on the orbital highway!'
+            );
             return events;
           }
         }
@@ -1530,7 +1815,11 @@ export function stepWorld(
           title: 'BLECHSCHADEN! SPACE-POLIZEI VERFOLGT DICH!',
           detail: 'Flug-Auto angerempelt! Flieg davon oder kassier eine Busse!',
           bonusText: `Verwarnungen ${world.policeWarnings}/${world.maxPoliceWarnings}`,
+          titleEn: 'FENDER BENDER! SPACE POLICE PURSUING!',
+          detailEn: 'Bumped a flying car! Evade pursuit or get fined!',
+          bonusTextEn: `Warnings ${world.policeWarnings}/${world.maxPoliceWarnings}`,
           kind: 'warning',
+          portrait: PORTRAITS.polizei,
           expiresAt: world.elapsed + 4.2,
         };
         break;
@@ -1538,12 +1827,247 @@ export function stepWorld(
     }
   }
 
+  // Floating Collectible 3D Goodies: bobbing, mid-air pickup & dynamic respawning
+  const allGoodieKinds: GoodieKind[] = ['tip', 'fuel', 'time', 'repair'];
+  for (const g of world.goodies) {
+    if (!g.active) {
+      g.respawnTimer -= dt;
+      if (g.respawnTimer <= 0) {
+        // Pick an unoccupied curated spawn spot well away from the player
+        const candidates = GOODIE_SPAWN_SPOTS.filter((spot) => {
+          const distShip = Math.hypot(spot.x - ship.x, spot.y - ship.y, spot.z - ship.z);
+          if (distShip < 15) return false;
+          return !world.goodies.some(
+            (other) => other.active && Math.hypot(other.x - spot.x, other.z - spot.z) < 4
+          );
+        });
+        const chosen =
+          candidates.length > 0
+            ? candidates[Math.floor(Math.random() * candidates.length)]
+            : GOODIE_SPAWN_SPOTS[Math.floor(Math.random() * GOODIE_SPAWN_SPOTS.length)];
+        g.x = chosen.x;
+        g.baseY = chosen.y;
+        g.y = chosen.y;
+        g.z = chosen.z;
+        // Favor fuel when tank is below 55% or repair when hull is below 70%
+        if (world.shift.fuelEnabled && ship.fuel < 55 && Math.random() < 0.45) {
+          g.kind = 'fuel';
+        } else if (ship.hull < 70 && Math.random() < 0.4) {
+          g.kind = 'repair';
+        } else {
+          g.kind = allGoodieKinds[Math.floor(Math.random() * allGoodieKinds.length)];
+        }
+        g.active = true;
+      }
+      continue;
+    }
+
+    g.rotY += dt * 1.9;
+    g.y = g.baseY + Math.sin(world.elapsed * 2.4 + g.bobPhase) * 0.55;
+
+    if (ship.landedPadId === null) {
+      const dist = Math.hypot(ship.x - g.x, ship.y - g.y, ship.z - g.z);
+      if (dist < 2.65) {
+        g.active = false;
+        g.respawnTimer = 13 + Math.random() * 6;
+        events.goodieCollected = { kind: g.kind, x: g.x, y: g.y, z: g.z };
+
+        if (g.kind === 'tip') {
+          world.totalTips += 60;
+          world.score += 120;
+          world.banner = {
+            id: nextBannerId++,
+            title: 'GOLD-TRINKGELD EINGESAMMELT!',
+            detail: 'Flug-Bonus im Orbit abgestaubt!',
+            bonusText: '+60 Cr Trinkgeld · +120 Pkt',
+            titleEn: 'GOLD TIP COIN COLLECTED!',
+            detailEn: 'Snagged an orbital flight bonus!',
+            bonusTextEn: '+60 Cr Tips · +120 pts',
+            kind: 'delivery',
+            expiresAt: world.elapsed + 2.6,
+          };
+        } else if (g.kind === 'fuel') {
+          ship.fuel = Math.min(100, ship.fuel + 25);
+          world.score += 60;
+          world.banner = {
+            id: nextBannerId++,
+            title: 'SPRIT-KANISTER! +25% TANK',
+            detail: 'Not-Kanister direkt im Flug nachgefüllt!',
+            bonusText: `Tank ${Math.round(ship.fuel)}% · +60 Pkt`,
+            titleEn: 'FUEL CANISTER! +25% FUEL',
+            detailEn: 'Refueled mid-flight from a floating cell!',
+            bonusTextEn: `Fuel ${Math.round(ship.fuel)}% · +60 pts`,
+            kind: 'delivery',
+            expiresAt: world.elapsed + 2.6,
+          };
+        } else if (g.kind === 'time') {
+          const addedToTimer = world.order.phase === 'deliver' && world.order.timerStarted;
+          if (addedToTimer) {
+            world.order.timeRemaining = Math.min(
+              world.order.timeLimit + 10,
+              world.order.timeRemaining + 5
+            );
+          }
+          world.score += addedToTimer ? 70 : 120;
+          world.banner = {
+            id: nextBannerId++,
+            title: addedToTimer ? 'ZEIT-BONUS! +5 SEKUNDEN' : 'ZEIT-KRISTALL! +120 PKT',
+            detail: addedToTimer
+              ? 'Thermobox übertaktet — Pizza bleibt länger heiss!'
+              : 'Zeit-Kristall eingesammelt — Extrapunkte!',
+            bonusText: addedToTimer ? '+5.0s Lieferzeit' : '+120 Punkte',
+            titleEn: addedToTimer ? 'TIME BONUS! +5 SECONDS' : 'TIME CRYSTAL! +120 PTS',
+            detailEn: addedToTimer
+              ? 'Thermo-box superheated — extra delivery window!'
+              : 'Time crystal collected — bonus points!',
+            bonusTextEn: addedToTimer ? '+5.0s Delivery Time' : '+120 Points',
+            kind: 'pickup',
+            expiresAt: world.elapsed + 2.6,
+          };
+        } else {
+          ship.hull = Math.min(100, ship.hull + 20);
+          world.score += 80;
+          world.banner = {
+            id: nextBannerId++,
+            title: 'NANO-REPARATUR! +20% RUMPF',
+            detail: 'Reparatur-Drohne flickt deine Hülle im Flug!',
+            bonusText: `Rumpf ${Math.round(ship.hull)}% · +80 Pkt`,
+            titleEn: 'NANO REPAIR! +20% HULL',
+            detailEn: 'Nano-patch seals your hull mid-flight!',
+            bonusTextEn: `Hull ${Math.round(ship.hull)}% · +80 pts`,
+            kind: 'delivery',
+            expiresAt: world.elapsed + 2.6,
+          };
+        }
+      }
+    }
+  }
+
+  // Emergency Tankwart Ben Tankwagen Rescue state machine
+  const fr = world.fuelRescue;
+  if (fr.stage !== 'idle') {
+    fr.timer += dt;
+    fr.beaconPhase += dt * 9.5;
+
+    // Keep hover coordinates synced if the stranded platform moves (e.g. P2 / P5)
+    if (fr.padId !== null) {
+      const rescuePad = getPlatformById(fr.padId, world.platforms);
+      const house = getPlatformHouseTransform(rescuePad);
+      const hLen = Math.max(0.001, Math.hypot(house.localX, house.localZ));
+      const oppX = -house.localX / hLen;
+      const oppZ = -house.localZ / hLen;
+      const hoverDist = rescuePad.radius + 2.45;
+      fr.hoverX = rescuePad.x + oppX * hoverDist;
+      fr.hoverY = rescuePad.y + 1.65;
+      fr.hoverZ = rescuePad.z + oppZ * hoverDist;
+    }
+
+    if (fr.stage === 'approaching') {
+      const dur = 2.1;
+      const t = Math.min(1, fr.timer / dur);
+      const ease = 1 - Math.pow(1 - t, 3);
+      fr.x = fr.startX + (fr.hoverX - fr.startX) * ease;
+      fr.y = fr.startY + (fr.hoverY - fr.startY) * ease + Math.sin(t * Math.PI) * 1.4;
+      fr.z = fr.startZ + (fr.hoverZ - fr.startZ) * ease;
+      fr.yaw = Math.atan2(-(ship.x - fr.x), -(ship.z - fr.z));
+
+      if (t >= 1) {
+        fr.timer = 0;
+        if (fr.canAfford) {
+          fr.stage = 'refueling';
+        } else {
+          fr.stage = 'unaffordable';
+          world.banner = {
+            id: nextBannerId++,
+            title: 'TANKWART BEN: KEIN TRINKGELD!',
+            detail: `„Ohne ${fr.cost} Cr Trinkgeld gibt's keinen Tropfen Sprit — Schicht vorbei!“`,
+            bonusText: 'GAME OVER',
+            titleEn: 'BEN (FUEL): NOT ENOUGH TIPS!',
+            detailEn: `"Without ${fr.cost} Cr in tips, not a drop of fuel — shift over!"`,
+            bonusTextEn: 'GAME OVER',
+            kind: 'warning',
+            portrait: PORTRAITS.tankwart,
+            expiresAt: world.elapsed + 3.2,
+          };
+        }
+      }
+    } else if (fr.stage === 'refueling') {
+      fr.x = fr.hoverX;
+      fr.y = fr.hoverY + Math.sin(world.elapsed * 3.4) * 0.14;
+      fr.z = fr.hoverZ;
+      fr.yaw = Math.atan2(-(ship.x - fr.x), -(ship.z - fr.z));
+
+      ship.refueling = true;
+      events.refuelTick = true;
+      ship.fuel = Math.min(100, ship.fuel + 46 * dt);
+
+      if (ship.fuel >= 99.9) {
+        ship.fuel = 100;
+        ship.refueling = false;
+        world.totalTips = Math.max(0, world.totalTips - fr.cost);
+        fr.stage = 'departing';
+        fr.timer = 0;
+        // Departure target: out toward the sector perimeter
+        const outLen = Math.max(0.001, Math.hypot(fr.hoverX, fr.hoverZ));
+        const ox = fr.hoverX / outLen;
+        const oz = fr.hoverZ / outLen;
+        fr.startX = fr.hoverX + ox * 36;
+        fr.startY = fr.hoverY + 14;
+        fr.startZ = fr.hoverZ + oz * 36;
+
+        world.banner = {
+          id: nextBannerId++,
+          title: `NOTTANKUNG BEZAHLT! -${fr.cost} Cr`,
+          detail: `„100% voll! Nächstes Mal rechtzeitig zur TANK-Station fliegen!“`,
+          bonusText: `Rest-Trinkgeld: ${world.totalTips} Cr`,
+          titleEn: `EMERGENCY REFUEL PAID! -${fr.cost} Cr`,
+          detailEn: `"100% full! Hit the TANK station earlier next time!"`,
+          bonusTextEn: `Tips left: ${world.totalTips} Cr`,
+          kind: 'delivery',
+          portrait: PORTRAITS.tankwart,
+          expiresAt: world.elapsed + 4.4,
+        };
+      }
+    } else if (fr.stage === 'unaffordable') {
+      fr.x = fr.hoverX;
+      fr.y = fr.hoverY + Math.sin(world.elapsed * 4.2) * 0.12;
+      fr.z = fr.hoverZ;
+      fr.yaw = Math.atan2(-(ship.x - fr.x), -(ship.z - fr.z));
+
+      if (fr.timer >= 1.65) {
+        world.phase = 'gameover';
+        world.gameOverCause = 'stranded_no_fuel';
+        world.crashReason = `Treibstoff leer & weniger als ${fr.cost} Cr Trinkgeld für die Nottankung!`;
+        events.gameOver = true;
+        return events;
+      }
+    } else if (fr.stage === 'departing') {
+      const dur = 2.4;
+      const t = Math.min(1, fr.timer / dur);
+      const ease = t * t * t;
+      fr.x = fr.hoverX + (fr.startX - fr.hoverX) * ease;
+      fr.y = fr.hoverY + (fr.startY - fr.hoverY) * ease;
+      fr.z = fr.hoverZ + (fr.startZ - fr.hoverZ) * ease;
+      fr.yaw = Math.atan2(-(fr.startX - fr.hoverX), -(fr.startZ - fr.hoverZ));
+
+      if (t >= 1) {
+        world.fuelRescue = createInitialFuelRescue();
+      }
+    }
+  }
+
   // Delivery countdown timer — Cold pizza costs 1 Customer Star (0 Stars = Fired / Game Over!)
-  if (world.order.phase === 'deliver' && world.order.timerStarted) {
+  // Pause countdown while Tankwart Ben's emergency rescue is actively handling the ship
+  const rescueTimerPaused =
+    world.fuelRescue.stage === 'approaching' ||
+    world.fuelRescue.stage === 'refueling' ||
+    world.fuelRescue.stage === 'unaffordable';
+  if (world.order.phase === 'deliver' && world.order.timerStarted && !rescueTimerPaused) {
     world.order.timeRemaining = Math.max(0, world.order.timeRemaining - dt);
     if (world.order.timeRemaining > 0 && world.order.timeRemaining <= 8) {
       events.timerUrgent = true;
     }
+
     if (world.order.timeRemaining <= 0) {
       world.stars = Math.max(0, world.stars - 1);
       world.coldPizzas += 1;
@@ -1558,8 +2082,18 @@ export function stepWorld(
         world.crashReason = '0 Sterne auf Space-Yelp — Luigi hat dich gefeuert!';
         events.gameOver = true;
       } else {
-        const review =
-          COLD_PIZZA_REVIEWS[(world.coldPizzas - 1) % COLD_PIZZA_REVIEWS.length];
+        const coldCustomerPortrait =
+          world.order.customerPortraits[world.order.targetPadId] ?? '/Kunde01.jpg';
+        const reviewIdx = (world.coldPizzas - 1) % COLD_PIZZA_REVIEWS.de.length;
+        const reviewDe = COLD_PIZZA_REVIEWS.de[reviewIdx];
+        const reviewEn = COLD_PIZZA_REVIEWS.en[reviewIdx];
+        const previousTargets = Array.from(
+          new Set([
+            world.order.targetPadId,
+            ...world.order.targetPadIds,
+            ...Object.keys(world.order.customerPortraits).map(Number),
+          ])
+        );
         const nextOrder = createPizzaOrder(
           world.order.orderNumber + 1,
           ship.landedPadId ?? 0,
@@ -1567,16 +2101,21 @@ export function stepWorld(
           world.deliveries,
           world.upgrades.thermoBox,
           false,
-          world.platforms
+          world.platforms,
+          previousTargets
         );
         world.order = nextOrder;
         const pickupCode = getPlatformById(nextOrder.pickupPadId, world.platforms).code;
         world.banner = {
           id: nextBannerId++,
           title: `★☆☆☆☆ Kalte Pizza! -1 Stern (${world.stars}/5★)`,
-          detail: `${review} · Neue Abholung auf ${pickupCode}`,
+          detail: `${reviewDe} · Neue Abholung auf ${pickupCode}`,
           bonusText: '3er-Serie bringt +1★ zurück',
+          titleEn: `★☆☆☆☆ Cold Pizza! -1 Star (${world.stars}/5★)`,
+          detailEn: `${reviewEn} · New pickup at ${pickupCode}`,
+          bonusTextEn: '3-streak restores +1★',
           kind: 'warning',
+          portrait: coldCustomerPortrait,
           expiresAt: world.elapsed + 5.2,
         };
       }
@@ -1644,12 +2183,17 @@ export function buildHudSnapshot(world: WorldState): HudSnapshot {
     speedTotal,
     speedVertical: ship.vy,
     liftSpool: ship.liftSpool,
+    boostActive: ship.boostSpool > 0.12 && ship.landedPadId === null,
     gearDeployed: ship.gearDeployed,
     autoGear: world.autoGear,
     landedPadId: ship.landedPadId,
     padDirectlyBelowId: ship.padDirectlyBelowId,
     altitudeToPad: ship.altitudeToPad,
-    order: { ...world.order, targetPadIds: [...world.order.targetPadIds] },
+    order: {
+      ...world.order,
+      targetPadIds: [...world.order.targetPadIds],
+      customerPortraits: { ...world.order.customerPortraits },
+    },
     crashReason: world.crashReason,
     banner: world.banner ? { ...world.banner } : null,
     safeLandingSpeed:

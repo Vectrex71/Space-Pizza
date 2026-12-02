@@ -23,8 +23,16 @@ import {
   isTop5Score,
   type HighscoreEntry,
 } from '../game/highscores';
+import {
+  getShiftDisplay,
+  getUpgradeDisplay,
+  UI_COPY,
+  type Language,
+} from '../game/i18n';
+import { PORTRAITS, type PlayerGender } from '../game/portraits';
 import type { UpgradeOption } from '../game/shifts';
 import type { HudSnapshot, PlatformDef } from '../game/types';
+import { LanguageFlagToggle } from './LanguageToggle';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
@@ -73,6 +81,10 @@ interface TitleOverlayProps {
   pickupPad: PlatformDef;
   deliveryPad: PlatformDef;
   highscores: HighscoreEntry[];
+  playerGender: PlayerGender;
+  onSelectPlayerGender: (gender: PlayerGender) => void;
+  lang: Language;
+  onChangeLanguage: (lang: Language) => void;
   onStart: () => void;
 }
 
@@ -81,91 +93,132 @@ export function ArcadeTitleOverlay({
   pickupPad,
   deliveryPad,
   highscores,
+  playerGender,
+  onSelectPlayerGender,
+  lang,
+  onChangeLanguage,
   onStart,
 }: TitleOverlayProps) {
+  const t = UI_COPY[lang];
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between bg-gradient-to-b from-[#050812]/80 via-transparent to-[#050812]/90 p-4 sm:p-6">
-      {/* TOP BAR: Extruded Arcade Cabinet Marquee (left) + Glowing Hall of Fame Bezel (right) */}
+      {/* TOP BAR: Extruded Arcade Cabinet Marquee (left) + Flag Toggle & Glowing Hall of Fame Bezel (right) */}
       <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
         <div className="select-none">
-          <div className="arcade-skew inline-block bg-amber-500 px-3 py-0.5 shadow-[0_3px_0_#7c2d12]">
-            <span className="arcade-unskew block font-mono-tabular text-[11px] font-extrabold tracking-[0.22em] text-slate-950">
-              ORBITAL ARCADE · SEKTOR 07
-            </span>
-          </div>
-
-          <h1
-            className="font-display arcade-skew mt-2 text-5xl font-black italic tracking-wider text-white sm:text-7xl"
-            style={{
-              textShadow:
-                '0 4px 0 #b45309, 0 8px 0 #451a03, 0 0 28px rgba(251, 191, 36, 0.45)',
-            }}
-          >
-            SPACE <span className="text-amber-400">PIZZA</span>
-          </h1>
-
-          {/* Retro dual racing stripe underline */}
-          <div className="arcade-skew mt-1.5 flex h-1.5 w-64 overflow-hidden sm:w-80">
-            <div className="h-full w-3/5 bg-amber-400" />
-            <div className="h-full w-1/5 bg-orange-500" />
-            <div className="h-full w-1/5 bg-red-500" />
-          </div>
+          <img
+            src="/SpacePizzaLogo.png"
+            alt="Space Pizza"
+            draggable={false}
+            className="pointer-events-none h-auto w-72 max-w-[80vw] object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.65)] sm:w-[430px] md:w-[510px]"
+          />
         </div>
 
-        {/* Classic Top-Right Arcade Cabinet Highscore Bezel */}
-        <div className="arcade-frame arcade-scanlines hud-corners hidden w-68 overflow-hidden sm:block">
-          <div className="arcade-hazard-amber h-2 w-full" />
-          <div className="p-3">
-            <div className="flex items-center justify-between border-b-2 border-amber-400/35 pb-1.5">
-              <span className="font-display flex items-center gap-1.5 text-xs font-extrabold tracking-widest text-amber-300">
-                <Trophy className="h-3.5 w-3.5 text-amber-400" />
-                HALL OF FAME
-              </span>
-              <span className="font-mono-tabular text-[10px] font-bold text-sky-300">
-                TOP 5
-              </span>
-            </div>
-            <div className="mt-2 space-y-1">
-              {highscores.map((entry, idx) => (
-                <div
-                  key={entry.id}
-                  className={`flex items-center justify-between px-2 py-1 font-mono-tabular text-xs ${
-                    idx === 0
-                      ? 'bg-amber-500/20 border-l-2 border-amber-400'
-                      : 'bg-slate-900/60'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`w-5 font-extrabold ${
-                        idx === 0 ? 'led-amber' : 'text-slate-400'
-                      }`}
-                    >
-                      #{idx + 1}
-                    </span>
-                    <span className="font-extrabold tracking-[0.2em] text-white">
-                      {entry.initials}
-                    </span>
+        {/* Top-Right Column: Instant DE/EN Flag Switch + Hall of Fame Bezel */}
+        <div className="flex flex-col items-end gap-2 self-end sm:self-auto">
+          <LanguageFlagToggle
+            lang={lang}
+            onChange={onChangeLanguage}
+            variant="dual"
+          />
+
+          {/* Classic Top-Right Arcade Cabinet Highscore Bezel */}
+          <div className="arcade-frame arcade-scanlines hud-corners hidden w-68 overflow-hidden sm:block">
+            <div className="arcade-hazard-amber h-2 w-full" />
+            <div className="p-3">
+              <div className="flex items-center justify-between border-b-2 border-amber-400/35 pb-1.5">
+                <span className="font-display flex items-center gap-1.5 text-xs font-extrabold tracking-widest text-amber-300">
+                  <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                  {t.hallOfFame}
+                </span>
+                <span className="font-mono-tabular text-[10px] font-bold text-sky-300">
+                  TOP 5
+                </span>
+              </div>
+              <div className="mt-2 space-y-1">
+                {highscores.map((entry, idx) => (
+                  <div
+                    key={entry.id}
+                    className={`flex items-center justify-between px-2 py-1 font-mono-tabular text-xs ${
+                      idx === 0
+                        ? 'bg-amber-500/20 border-l-2 border-amber-400'
+                        : 'bg-slate-900/60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-5 font-extrabold ${
+                          idx === 0 ? 'led-amber' : 'text-slate-400'
+                        }`}
+                      >
+                        #{idx + 1}
+                      </span>
+                      <span className="font-extrabold tracking-[0.2em] text-white">
+                        {entry.initials}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-slate-400">{entry.deliveries}P</span>
+                      <span className="font-extrabold text-amber-300">
+                        {String(entry.score).padStart(5, '0')}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-slate-400">{entry.deliveries}P</span>
-                    <span className="font-extrabold text-amber-300">
-                      {String(entry.score).padStart(5, '0')}
-                    </span>
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* BOTTOM ARCADE START ZONE: Pure floating Play Button + Slim Key Strip (zero heavy web card!) */}
+      {/* BOTTOM ARCADE START ZONE: Courier Picker + Pure floating Play Button + Slim Key Strip */}
       <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3 pb-1">
-        <div className="arcade-skew border-2 border-emerald-400/70 bg-[#071512]/90 px-4 py-1 shadow-[0_3px_0_#020617]">
-          <span className="arcade-unskew block font-mono-tabular text-xs font-extrabold tracking-wider text-emerald-300">
-            AUFTRAG #1: {pickupPad.code} → {deliveryPad.code} · {hud.order.timeLimit}s
-          </span>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {/* Compact Courier Selector (PlayerM / PlayerF) */}
+          <div className="flex items-center gap-1.5 border border-white/15 bg-[#060b16]/88 px-2 py-1">
+            <span className="font-mono-tabular px-1 text-[10px] font-extrabold tracking-widest text-slate-300">
+              {t.courierLabel}
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectPlayerGender('m')}
+              className={`relative h-10 w-10 overflow-hidden border-2 transition-transform cursor-pointer ${
+                playerGender === 'm'
+                  ? 'scale-105 border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.55)]'
+                  : 'border-slate-700 opacity-60 hover:opacity-100'
+              }`}
+              aria-label={t.courierMaleAria}
+              title={t.courierMaleTitle}
+            >
+              <img
+                src={PORTRAITS.playerM}
+                alt={t.courierMaleTitle}
+                className="h-full w-full object-cover"
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectPlayerGender('f')}
+              className={`relative h-10 w-10 overflow-hidden border-2 transition-transform cursor-pointer ${
+                playerGender === 'f'
+                  ? 'scale-105 border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.55)]'
+                  : 'border-slate-700 opacity-60 hover:opacity-100'
+              }`}
+              aria-label={t.courierFemaleAria}
+              title={t.courierFemaleTitle}
+            >
+              <img
+                src={PORTRAITS.playerF}
+                alt={t.courierFemaleTitle}
+                className="h-full w-full object-cover"
+              />
+            </button>
+          </div>
+
+          <div className="arcade-skew border-2 border-emerald-400/70 bg-[#071512]/90 px-4 py-1 shadow-[0_3px_0_#020617]">
+            <span className="arcade-unskew block font-mono-tabular text-xs font-extrabold tracking-wider text-emerald-300">
+              {t.orderOnePrefix}: {pickupPad.code} → {deliveryPad.code} · {hud.order.timeLimit}s
+            </span>
+          </div>
         </div>
 
         <button
@@ -175,7 +228,7 @@ export function ArcadeTitleOverlay({
         >
           <span className="arcade-unskew flex items-center gap-2.5">
             <Play className="h-5 w-5 fill-current" />
-            <span>SPIEL STARTEN</span>
+            <span>{t.playCta}</span>
           </span>
         </button>
 
@@ -183,22 +236,26 @@ export function ArcadeTitleOverlay({
         <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 border-y border-amber-400/25 bg-[#060b16]/82 px-4 py-2 text-xs text-slate-200 sm:flex-nowrap">
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="arcade-keycap">SPACE</span>
-            <span className="font-mono-tabular text-[11px] font-bold">SCHUB</span>
+            <span className="font-mono-tabular text-[11px] font-bold">{t.keyThrust}</span>
+          </div>
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="arcade-keycap">SHIFT</span>
+            <span className="font-mono-tabular text-[11px] font-bold text-sky-300">{t.keyBoost}</span>
           </div>
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="arcade-keycap">WASD</span>
             <span className="font-mono-tabular text-[10px] text-slate-400">/</span>
             <span
               className="inline-flex items-center gap-0.5"
-              aria-label="Pfeiltasten"
-              title="Pfeiltasten (Links, Hoch, Runter, Rechts)"
+              aria-label={t.arrowKeysLabel}
+              title={t.arrowKeysTitle}
             >
               {(
                 [
-                  { label: 'Links', points: '7,2 2,5 7,8' },
-                  { label: 'Hoch', points: '5,2 8,7 2,7' },
-                  { label: 'Runter', points: '2,3 8,3 5,8' },
-                  { label: 'Rechts', points: '3,2 8,5 3,8' },
+                  { label: 'Left', points: '7,2 2,5 7,8' },
+                  { label: 'Up', points: '5,2 8,7 2,7' },
+                  { label: 'Down', points: '2,3 8,3 5,8' },
+                  { label: 'Right', points: '3,2 8,5 3,8' },
                 ] as const
               ).map((arrow) => (
                 <span
@@ -212,19 +269,15 @@ export function ArcadeTitleOverlay({
                 </span>
               ))}
             </span>
-            <span className="font-mono-tabular text-[11px] font-bold">STEUERN</span>
-          </div>
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="arcade-keycap">SHIFT</span>
-            <span className="font-mono-tabular text-[11px] font-bold">SINKEN</span>
+            <span className="font-mono-tabular text-[11px] font-bold">{t.keySteer}</span>
           </div>
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="arcade-keycap">C</span>
-            <span className="font-mono-tabular text-[11px] font-bold">COCKPIT</span>
+            <span className="font-mono-tabular text-[11px] font-bold">{t.keyCockpit}</span>
           </div>
           <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <span className="arcade-keycap">F</span>
-            <span className="font-mono-tabular text-[11px] font-bold">BODENBLICK</span>
+            <span className="arcade-keycap">F / V</span>
+            <span className="font-mono-tabular text-[11px] font-bold">{t.keyLookDown}</span>
           </div>
         </div>
       </div>
@@ -234,39 +287,48 @@ export function ArcadeTitleOverlay({
 
 interface UpgradeOverlayProps {
   hud: HudSnapshot;
+  playerPortrait: string;
+  lang: Language;
+  onChangeLanguage: (lang: Language) => void;
   onPickUpgrade: (id: UpgradeOption['id']) => void;
   onReturnToMenu: () => void;
 }
 
 export function ArcadeUpgradeOverlay({
   hud,
+  playerPortrait,
+  lang,
+  onChangeLanguage,
   onPickUpgrade,
   onReturnToMenu,
 }: UpgradeOverlayProps) {
+  const t = UI_COPY[lang];
+  const shiftInfo = getShiftDisplay(hud.shift, lang);
+
   const shiftBadges: { label: string; tone: string; icon: 'grav' | 'fuel' | 'wind' | 'night' }[] = [
     {
-      label: `GRAVITATION ${Math.round(hud.shift.gravityMult * 100)}%`,
+      label: `${t.gravityBadge} ${Math.round(hud.shift.gravityMult * 100)}%`,
       tone: 'border-sky-400/60 bg-sky-950/80 text-sky-200',
       icon: 'grav',
     },
   ];
   if (hud.shift.fuelEnabled) {
     shiftBadges.push({
-      label: 'TANKSTELLE AKTIV',
+      label: t.fuelActiveBadge,
       tone: 'border-sky-400/65 bg-sky-950/80 text-sky-200',
       icon: 'fuel',
     });
   }
   if (hud.shift.windEnabled) {
     shiftBadges.push({
-      label: 'SONNENWIND-BÖEN',
+      label: t.windBadge,
       tone: 'border-orange-400/65 bg-orange-950/80 text-orange-200',
       icon: 'wind',
     });
   }
   if (hud.shift.meteorsEnabled) {
     shiftBadges.push({
-      label: 'METEORITEN & NACHT',
+      label: t.meteorsBadge,
       tone: 'border-red-400/65 bg-red-950/80 text-red-200',
       icon: 'night',
     });
@@ -282,7 +344,7 @@ export function ArcadeUpgradeOverlay({
         <div className="relative h-36 w-full overflow-hidden border-b-2 border-amber-400/50 sm:h-44">
           <img
             src={hangarBannerImg}
-            alt="Orbitaler Space-Pizza Reparatur-Hangar"
+            alt="Orbital Hangar"
             referrerPolicy="no-referrer"
             className="h-full w-full object-cover object-center"
           />
@@ -292,48 +354,65 @@ export function ArcadeUpgradeOverlay({
           <div className="absolute inset-x-4 top-3 flex items-center justify-between gap-2 sm:inset-x-6">
             <div className="arcade-skew bg-emerald-400 px-3 py-0.5 shadow-[0_3px_0_#064e3b]">
               <span className="arcade-unskew block font-mono-tabular text-[11px] font-black tracking-[0.18em] text-slate-950">
-                {hud.deliveries} PIZZEN · BOXENSTOPP
+                {hud.deliveries} {t.pizzasLabel} · {t.pitStopTag}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={onReturnToMenu}
-              className="cockpit-switch flex items-center gap-1.5 px-2.5 py-1 font-mono-tabular text-[10px] font-extrabold text-slate-200 hover:text-amber-300 cursor-pointer"
-            >
-              <Home className="h-3 w-3" />
-              <span>MENÜ [ESC]</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <LanguageFlagToggle lang={lang} onChange={onChangeLanguage} variant="dual" />
+              <button
+                type="button"
+                onClick={onReturnToMenu}
+                className="cockpit-switch flex items-center gap-1.5 px-2.5 py-1.5 font-mono-tabular text-[10px] font-extrabold text-slate-200 hover:text-amber-300 cursor-pointer"
+              >
+                <Home className="h-3 w-3" />
+                <span>{t.menuEsc}</span>
+              </button>
+            </div>
           </div>
 
-          {/* Bottom-Left Shift Title + Condition Chips over Scrim */}
+          {/* Bottom-Left Shift Title + Condition Chips + Mechanic Tom & Courier Portraits */}
           <div className="absolute inset-x-4 bottom-3 flex flex-wrap items-end justify-between gap-2 sm:inset-x-6">
-            <div>
-              <h2
-                className="font-display arcade-skew text-2xl font-black italic tracking-wider text-white sm:text-4xl"
-                style={{ textShadow: '0 3px 0 #7c2d12, 0 0 20px rgba(251, 191, 36, 0.45)' }}
-              >
-                {hud.shift.name}
-              </h2>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                {shiftBadges.map((b) => (
-                  <span
-                    key={b.label}
-                    className={`inline-flex items-center gap-1 border px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold tracking-wider ${b.tone}`}
-                  >
-                    {b.icon === 'grav' && <Moon className="h-3 w-3" />}
-                    {b.icon === 'fuel' && <Fuel className="h-3 w-3" />}
-                    {b.icon === 'wind' && <Wind className="h-3 w-3" />}
-                    {b.icon === 'night' && <Flame className="h-3 w-3" />}
-                    {b.label}
-                  </span>
-                ))}
+            <div className="flex items-end gap-3">
+              <img
+                src={PORTRAITS.mechaniker}
+                alt="Mechanic Tom"
+                className="hidden h-14 w-14 shrink-0 border-2 border-sky-400/80 object-cover shadow-[0_4px_12px_rgba(0,0,0,0.65)] sm:block"
+              />
+              <div>
+                <h2
+                  className="font-display arcade-skew text-2xl font-black italic tracking-wider text-white sm:text-4xl"
+                  style={{ textShadow: '0 3px 0 #7c2d12, 0 0 20px rgba(251, 191, 36, 0.45)' }}
+                >
+                  {shiftInfo.name}
+                </h2>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {shiftBadges.map((b) => (
+                    <span
+                      key={b.label}
+                      className={`inline-flex items-center gap-1 border px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold tracking-wider ${b.tone}`}
+                    >
+                      {b.icon === 'grav' && <Moon className="h-3 w-3" />}
+                      {b.icon === 'fuel' && <Fuel className="h-3 w-3" />}
+                      {b.icon === 'wind' && <Wind className="h-3 w-3" />}
+                      {b.icon === 'night' && <Flame className="h-3 w-3" />}
+                      {b.label}
+                    </span>
+                  ))}
+                </div>
               </div>
             </div>
 
-            <div className="hidden items-center gap-1 border border-slate-600/80 bg-[#070d1b]/92 px-2 py-1 sm:flex">
-              <span className="arcade-keycap">1</span>
-              <span className="arcade-keycap">2</span>
-              <span className="arcade-keycap">3</span>
+            <div className="hidden items-center gap-2 sm:flex">
+              <img
+                src={playerPortrait}
+                alt={t.courierLabel}
+                className="h-10 w-10 border-2 border-amber-400/75 object-cover"
+              />
+              <div className="flex items-center gap-1 border border-slate-600/80 bg-[#070d1b]/92 px-2 py-1">
+                <span className="arcade-keycap">1</span>
+                <span className="arcade-keycap">2</span>
+                <span className="arcade-keycap">3</span>
+              </div>
             </div>
           </div>
         </div>
@@ -341,13 +420,14 @@ export function ArcadeUpgradeOverlay({
         {/* 3 Illustrated Upgrade Module Cards */}
         <div className="p-4 sm:p-5">
           <div className="font-display text-xs font-black tracking-[0.2em] text-amber-300 sm:text-sm">
-            MODUL WÄHLEN
+            {t.chooseModule}
           </div>
 
           <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-3">
             {hud.pendingUpgrades.map((opt, idx) => {
               const currentLevel = hud.upgrades[opt.id];
               const visual = UPGRADE_VISUALS[opt.id];
+              const upgText = getUpgradeDisplay(opt.id, lang);
               return (
                 <button
                   key={opt.id}
@@ -359,7 +439,7 @@ export function ArcadeUpgradeOverlay({
                   <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#060a14]">
                     <img
                       src={visual.image}
-                      alt={opt.title}
+                      alt={upgText.title}
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
@@ -374,7 +454,7 @@ export function ArcadeUpgradeOverlay({
                         </span>
                       ) : (
                         <span className="border border-amber-400/55 bg-[#080f20]/90 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold tracking-widest text-amber-300">
-                          {visual.tagLabel}
+                          {upgText.tagLabel}
                         </span>
                       )}
                     </div>
@@ -387,18 +467,18 @@ export function ArcadeUpgradeOverlay({
                   <div className="flex flex-1 flex-col justify-between p-3.5">
                     <div>
                       <div className="font-display text-base font-black tracking-wide text-white group-hover:text-amber-300">
-                        {opt.title}
+                        {upgText.title}
                       </div>
                       <div
                         className={`mt-1.5 inline-block border px-2 py-0.5 font-mono-tabular text-[11px] font-extrabold ${visual.effectClass}`}
                       >
-                        {opt.effect}
+                        {upgText.effect}
                       </div>
-                      <p className="mt-2 text-xs leading-snug text-slate-300">{opt.detail}</p>
+                      <p className="mt-2 text-xs leading-snug text-slate-300">{upgText.detail}</p>
                     </div>
 
                     <div className="mt-3 border-t border-white/10 pt-2 text-center font-display text-[11px] font-black tracking-[0.18em] text-amber-400 group-hover:text-amber-200">
-                      ▶ EINBAUEN
+                      {t.installCta}
                     </div>
                   </div>
                 </button>
@@ -414,6 +494,9 @@ export function ArcadeUpgradeOverlay({
 interface GameOverOverlayProps {
   hud: HudSnapshot;
   highscores: HighscoreEntry[];
+  playerPortrait: string;
+  lang: Language;
+  onChangeLanguage: (lang: Language) => void;
   onSaveHighscore: (initials: string, rankTitle: string) => string;
   onRestart: () => void;
   onReturnToMenu: () => void;
@@ -422,19 +505,24 @@ interface GameOverOverlayProps {
 export function ArcadeGameOverOverlay({
   hud,
   highscores,
+  playerPortrait,
+  lang,
+  onChangeLanguage,
   onSaveHighscore,
   onRestart,
   onReturnToMenu,
 }: GameOverOverlayProps) {
+  const t = UI_COPY[lang];
   const qualifies = isTop5Score(hud.score, highscores);
-  const rank = getCourierRank(hud.score, hud.deliveries);
+  const rank = getCourierRank(hud.score, hud.deliveries, lang);
   const verdict = getLuigiVerdict(
     hud.gameOverCause,
     hud.deliveries,
     hud.coldPizzas,
     hud.crashes,
     hud.policeWarnings,
-    hud.policeFines
+    hud.policeFines,
+    lang
   );
 
   const [letters, setLetters] = useState<[number, number, number]>([0, 0, 0]);
@@ -502,13 +590,16 @@ export function ArcadeGameOverOverlay({
   }, [activeSlot, initialsStr, onSaveHighscore, qualifies, rank.title, savedId]);
 
   const isPoliceFired = hud.policeWarnings >= hud.maxPoliceWarnings;
+  const isNoFuel = hud.gameOverCause === 'stranded_no_fuel';
   const isFired = hud.gameOverCause === 'fired';
 
   const causeBanner = isPoliceFired
-    ? `SPACE-POLIZEI · ${hud.policeWarnings}/${hud.maxPoliceWarnings} VERWARNUNGEN · LAPPEN WEG`
-    : isFired
-      ? 'SPACE-YELP · 0 / 5 STERNE · KÜNDIGUNG'
-      : 'FIRMENFLOTTE · 0 / 3 SHUTTLES · TOTALSCHADEN';
+    ? t.causePolice(hud.policeWarnings, hud.maxPoliceWarnings)
+    : isNoFuel
+      ? t.causeNoFuel
+      : isFired
+        ? t.causeYelp
+        : t.causeFleet;
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#04060e]/84 p-3 sm:p-5">
@@ -537,27 +628,62 @@ export function ArcadeGameOverOverlay({
               </div>
             </div>
 
-            <div className="shrink-0 border-2 border-slate-700 bg-[#0b1224] px-3 py-1.5 text-right">
-              <div className="font-mono-tabular text-[10px] font-bold tracking-widest text-slate-400">
-                KURIER-RANG
-              </div>
-              <div
-                className="font-display whitespace-nowrap text-sm font-black tracking-wider sm:text-base"
-                style={{ color: rank.badgeColor }}
-              >
-                {rank.title}
+            <div className="flex shrink-0 flex-col items-end gap-2">
+              <LanguageFlagToggle lang={lang} onChange={onChangeLanguage} variant="dual" />
+              <div className="flex shrink-0 items-center gap-2.5 border-2 border-slate-700 bg-[#0b1224] px-2.5 py-1.5 text-right">
+                <div>
+                  <div className="font-mono-tabular text-[10px] font-bold tracking-widest text-slate-400">
+                    {t.courierRankLabel}
+                  </div>
+                  <div
+                    className="font-display whitespace-nowrap text-sm font-black tracking-wider sm:text-base"
+                    style={{ color: rank.badgeColor }}
+                  >
+                    {rank.title}
+                  </div>
+                </div>
+                <img
+                  src={playerPortrait}
+                  alt={t.courierLabel}
+                  className="h-11 w-11 shrink-0 border-2 border-amber-400/75 object-cover"
+                />
               </div>
             </div>
           </div>
 
-          {/* Compact Single-Line Luigi Verdict Strip */}
-          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-l-4 border-amber-400 bg-[#12192b]/90 px-3.5 py-2">
-            <p className="text-xs font-semibold text-amber-50 sm:text-sm">
-              <span className="mr-1.5 font-mono-tabular text-[11px] font-extrabold text-amber-400">
-                LUIGI:
-              </span>
-              {verdict.quote}
-            </p>
+          {/* Luigi / Space-Polizei / Tankwart Ben Verdict Strip with Expressive Character Portrait */}
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-l-4 border-amber-400 bg-[#12192b]/90 px-3 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
+              <img
+                src={
+                  isPoliceFired
+                    ? PORTRAITS.polizei
+                    : isNoFuel
+                      ? PORTRAITS.tankwart
+                      : hud.deliveries >= 15 && !isFired
+                        ? PORTRAITS.koch
+                        : PORTRAITS.kochBoese
+                }
+                alt={isPoliceFired ? 'Space Police' : isNoFuel ? 'Tankwart Ben' : 'Chef Luigi'}
+                className={`h-14 w-14 shrink-0 border-2 object-cover ${
+                  isPoliceFired
+                    ? 'border-sky-400/80'
+                    : isNoFuel
+                      ? 'border-amber-400/80'
+                      : 'border-red-400/80'
+                }`}
+              />
+              <p className="text-xs font-semibold text-amber-50 sm:text-sm">
+                <span className="mr-1.5 font-mono-tabular text-[11px] font-extrabold text-amber-400">
+                  {isPoliceFired
+                    ? t.policeSpeaker
+                    : isNoFuel
+                      ? t.tankwartSpeaker
+                      : t.luigiSpeaker}
+                </span>
+                {verdict.quote}
+              </p>
+            </div>
             {hud.policeWarnings > 0 && (
               <span className="flex items-center gap-1 bg-red-500/20 border border-red-400/60 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold text-red-300 shrink-0">
                 <ShieldAlert className="h-3 w-3" />
@@ -566,33 +692,39 @@ export function ArcadeGameOverOverlay({
             )}
           </div>
 
-          {/* 6-Slot Glowing LED Telemetry Strip (including Polizei / Busse!) */}
+          {/* 6-Slot Glowing LED Telemetry Strip */}
           <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-6">
             <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
-              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">PUNKTE</div>
+              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">
+                {t.pointsLabel}
+              </div>
               <div className="font-mono-tabular led-amber text-lg font-black">{hud.score}</div>
             </div>
             <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
-              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">PIZZEN</div>
+              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">
+                {t.pizzasLabel}
+              </div>
               <div className="font-mono-tabular led-emerald text-lg font-black">
                 {hud.deliveries}
               </div>
             </div>
             <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
               <div className="font-mono-tabular text-[10px] font-bold text-slate-400">
-                TRINKGELD
+                {t.tipsLabel}
               </div>
               <div className="font-mono-tabular led-sky text-lg font-black">+{hud.totalTips}</div>
             </div>
             <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
-              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">SERIE</div>
+              <div className="font-mono-tabular text-[10px] font-bold text-slate-400">
+                {t.streakLabel}
+              </div>
               <div className="font-mono-tabular text-lg font-black text-white">
                 x{hud.bestStreak}
               </div>
             </div>
             <div className="border border-slate-700/80 bg-[#080e1c] px-2 py-2 text-center">
               <div className="font-mono-tabular text-[10px] font-bold text-slate-400">
-                KALT / CRASH
+                {t.coldCrashLabel}
               </div>
               <div className="font-mono-tabular text-lg font-black text-orange-300">
                 {hud.coldPizzas} / {hud.crashes}
@@ -606,7 +738,7 @@ export function ArcadeGameOverOverlay({
               }`}
             >
               <div className="font-mono-tabular text-[10px] font-bold text-slate-300">
-                POLIZEI
+                {t.policeLabel}
               </div>
               <div
                 className={`font-mono-tabular text-lg font-black ${
@@ -625,10 +757,10 @@ export function ArcadeGameOverOverlay({
                 <div className="border-2 border-amber-400/75 bg-[#101930] p-3.5">
                   <div className="flex items-center justify-between">
                     <span className="font-display text-sm font-black tracking-wider text-amber-300">
-                      NEUER TOP-5 HIGHSCORE!
+                      {t.newTop5}
                     </span>
                     <span className="font-mono-tabular text-[10px] font-bold text-slate-400">
-                      KÜRZEL
+                      {t.initialsLabel}
                     </span>
                   </div>
 
@@ -639,7 +771,7 @@ export function ArcadeGameOverOverlay({
                           type="button"
                           onClick={() => cycleSlot(slot, 1)}
                           className="cockpit-switch flex h-7 w-11 items-center justify-center text-slate-200 hover:text-amber-300 cursor-pointer"
-                          aria-label={`Buchstabe ${slot + 1} hoch`}
+                          aria-label={t.letterUpAria(slot + 1)}
                         >
                           <ChevronUp className="h-4 w-4" />
                         </button>
@@ -658,7 +790,7 @@ export function ArcadeGameOverOverlay({
                           type="button"
                           onClick={() => cycleSlot(slot, -1)}
                           className="cockpit-switch flex h-7 w-11 items-center justify-center text-slate-200 hover:text-amber-300 cursor-pointer"
-                          aria-label={`Buchstabe ${slot + 1} runter`}
+                          aria-label={t.letterDownAria(slot + 1)}
                         >
                           <ChevronDown className="h-4 w-4" />
                         </button>
@@ -671,13 +803,13 @@ export function ArcadeGameOverOverlay({
                     onClick={commitScore}
                     className="arcade-btn-primary font-display mt-3 w-full py-2 text-sm font-black tracking-wider text-slate-950 cursor-pointer"
                   >
-                    EINTRAGEN ({initialsStr})
+                    {t.submitScore(initialsStr)}
                   </button>
                 </div>
               ) : (
                 savedId && (
                   <div className="border-2 border-emerald-400/60 bg-emerald-950/30 px-3.5 py-2.5 text-center font-display text-xs font-black tracking-wider text-emerald-300">
-                    ★ HIGHSCORE GESPEICHERT!
+                    {t.scoreSaved}
                   </div>
                 )
               )}
@@ -690,7 +822,7 @@ export function ArcadeGameOverOverlay({
                 >
                   <span className="arcade-unskew flex items-center gap-2">
                     <RotateCcw className="h-4 w-4" />
-                    <span>NOCHMAL [ENTER]</span>
+                    <span>{t.retryCta}</span>
                   </span>
                 </button>
 
@@ -701,7 +833,7 @@ export function ArcadeGameOverOverlay({
                 >
                   <span className="arcade-unskew flex items-center gap-2">
                     <Home className="h-3.5 w-3.5" />
-                    <span>HAUPTMENÜ [ESC]</span>
+                    <span>{t.mainMenuEsc}</span>
                   </span>
                 </button>
               </div>
@@ -712,7 +844,7 @@ export function ArcadeGameOverOverlay({
               <div className="flex items-center justify-between border-b-2 border-amber-400/30 pb-2">
                 <span className="font-display flex items-center gap-1.5 text-xs font-black tracking-widest text-amber-300">
                   <Trophy className="h-4 w-4 text-amber-400" />
-                  ARCADE HALL OF FAME
+                  ARCADE {t.hallOfFame}
                 </span>
                 <span className="font-mono-tabular text-[10px] font-bold text-sky-300">
                   TOP 5
@@ -750,7 +882,7 @@ export function ArcadeGameOverOverlay({
                           {entry.initials}
                         </span>
                         <span className="hidden text-[10px] text-slate-400 sm:inline">
-                          {entry.deliveries} Pizzen
+                          {entry.deliveries} {t.pizzasShortWord}
                         </span>
                       </div>
                       <span className="font-black text-amber-300">
@@ -770,6 +902,9 @@ export function ArcadeGameOverOverlay({
 
 interface PauseOverlayProps {
   hud: HudSnapshot;
+  playerPortrait: string;
+  lang: Language;
+  onChangeLanguage: (lang: Language) => void;
   onResume: () => void;
   onRestart: () => void;
   onReturnToMenu: () => void;
@@ -777,32 +912,46 @@ interface PauseOverlayProps {
 
 export function ArcadePauseOverlay({
   hud,
+  playerPortrait,
+  lang,
+  onChangeLanguage,
   onResume,
   onRestart,
   onReturnToMenu,
 }: PauseOverlayProps) {
+  const t = UI_COPY[lang];
+  const shiftShort = getShiftDisplay(hud.shift, lang).shortName;
+
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#040710]/72 backdrop-blur-[3px] p-4">
       <div className="arcade-frame arcade-scanlines hud-corners w-full max-w-sm overflow-hidden">
         <div className="arcade-hazard-amber h-2.5 w-full" />
         <div className="p-5 text-center">
+          <div className="mb-3 flex justify-center">
+            <LanguageFlagToggle lang={lang} onChange={onChangeLanguage} variant="dual" />
+          </div>
+          <img
+            src={playerPortrait}
+            alt={t.courierLabel}
+            className="mx-auto mb-3 h-16 w-16 border-2 border-amber-400/80 object-cover shadow-[0_4px_14px_rgba(0,0,0,0.6)]"
+          />
           <h2
             className="font-display arcade-skew text-4xl font-black italic tracking-widest text-white"
             style={{ textShadow: '0 3px 0 #b45309, 0 0 22px rgba(251, 191, 36, 0.45)' }}
           >
-            PAUSE
+            {t.pauseHeading}
           </h2>
 
           <div className="mt-3 flex items-center justify-center gap-4 border-y border-white/10 py-2 font-mono-tabular text-xs font-bold text-slate-300">
             <span>
-              SCORE <strong className="led-amber">{hud.score}</strong>
+              {t.scoreLabel} <strong className="led-amber">{hud.score}</strong>
             </span>
             <span className="text-slate-600">|</span>
             <span>
-              PIZZEN <strong className="led-emerald">{hud.deliveries}</strong>
+              {t.pizzasLabel} <strong className="led-emerald">{hud.deliveries}</strong>
             </span>
             <span className="text-slate-600">|</span>
-            <span className="text-sky-300">{hud.shift.shortName.toUpperCase()}</span>
+            <span className="text-sky-300">{shiftShort.toUpperCase()}</span>
           </div>
 
           <div className="mt-4 flex flex-col gap-2.5">
@@ -813,7 +962,7 @@ export function ArcadePauseOverlay({
             >
               <span className="arcade-unskew flex items-center gap-2">
                 <Play className="h-4 w-4 fill-current" />
-                <span>WEITER [ESC / P]</span>
+                <span>{t.resumeCta}</span>
               </span>
             </button>
 
@@ -824,7 +973,7 @@ export function ArcadePauseOverlay({
             >
               <span className="arcade-unskew flex items-center gap-2">
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>NEU STARTEN [R]</span>
+                <span>{t.restartCta}</span>
               </span>
             </button>
 
@@ -835,7 +984,7 @@ export function ArcadePauseOverlay({
             >
               <span className="arcade-unskew flex items-center gap-2">
                 <Home className="h-3.5 w-3.5" />
-                <span>HAUPTMENÜ</span>
+                <span>{t.mainMenuCta}</span>
               </span>
             </button>
           </div>

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getLanguage, getShiftDisplay } from './i18n';
 import { getPlatformHouseTransform } from './levelData';
 import { PALETTE_HEX } from './palette';
 import type { PlatformDef, WorldState } from './types';
@@ -71,7 +72,9 @@ export class CockpitDashDisplay {
     if (nearPad) {
       this.drawBellyLandingCam(ctx, w, h, world, nearPad, activeTargetIds, activeColor);
     } else {
-      this.drawCruiseNav(ctx, w, h, world, activeTargetIds, activeColor, shift.shortName);
+      const lang = getLanguage();
+      const shiftShort = getShiftDisplay(shift, lang).shortName;
+      this.drawCruiseNav(ctx, w, h, world, activeTargetIds, activeColor, shiftShort);
     }
 
     // Outer recessed screen frame
@@ -149,11 +152,12 @@ export class CockpitDashDisplay {
     ctx.beginPath();
     ctx.arc(hp.x, hp.y, 1.55 * scale, 0, Math.PI * 2);
     ctx.fill();
+    const isEn = getLanguage() === 'en';
     ctx.fillStyle = '#fde68a';
     ctx.font = '700 8px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('HAUS', hp.x, hp.y);
+    ctx.fillText(isEn ? 'HOUSE' : 'HAUS', hp.x, hp.y);
 
     // Pad code at pad center
     ctx.fillStyle = PALETTE_HEX.ceramicCream;
@@ -194,13 +198,23 @@ export class CockpitDashDisplay {
     ctx.font = '700 11px "Oxanium", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`BODEN-CAM · ${pad.code}`, 9, 13);
+    ctx.fillText(`${isEn ? 'BELLY-CAM' : 'BODEN-CAM'} · ${pad.code}`, 9, 13);
 
     ctx.fillStyle = ship.landedPadId === pad.id ? PALETTE_HEX.mintTeal : shipCol;
     ctx.font = '700 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
     ctx.fillText(
-      ship.landedPadId === pad.id ? 'GEDOCKT' : safeSpeed ? 'LANDUNG OK' : 'BREMSEN!',
+      ship.landedPadId === pad.id
+        ? isEn
+          ? 'DOCKED'
+          : 'GEDOCKT'
+        : safeSpeed
+          ? isEn
+            ? 'LANDING OK'
+            : 'LANDUNG OK'
+          : isEn
+            ? 'BRAKE!'
+            : 'BREMSEN!',
       w - 9,
       13
     );
@@ -217,7 +231,7 @@ export class CockpitDashDisplay {
     ctx.textAlign = 'center';
     ctx.fillStyle = '#94a3b8';
     ctx.font = '600 9px "JetBrains Mono", monospace';
-    ctx.fillText('HÖHE', rx + 28, 42);
+    ctx.fillText(isEn ? 'ALT' : 'HÖHE', rx + 28, 42);
     ctx.fillStyle = PALETTE_HEX.ceramicCream;
     ctx.font = '700 14px "JetBrains Mono", monospace';
     ctx.fillText(`${alt.toFixed(1)}m`, rx + 28, 58);
@@ -278,7 +292,11 @@ export class CockpitDashDisplay {
     ctx.fillStyle = activeColor;
     ctx.font = '700 11px "JetBrains Mono", monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(`ZIEL ${target.code} · ${Math.round(bestDist)}m`, w - 9, 13);
+    ctx.fillText(
+      `${getLanguage() === 'en' ? 'DEST' : 'ZIEL'} ${target.code} · ${Math.round(bestDist)}m`,
+      w - 9,
+      13
+    );
 
     // Artificial Horizon Pitch/Roll Lines
     ctx.save();

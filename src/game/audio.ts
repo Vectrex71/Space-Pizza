@@ -298,6 +298,12 @@ export class RetroAudioEngine {
     this.playArpeggio([587, 440, 587, 349, 294], 0.08, 'square', 0.08);
   }
 
+  public playGoodieChime(): void {
+    if (this.muted || !this.ctx) return;
+    // Sparkly arcade coin/power-up chime
+    this.playArpeggio([659.25, 880, 1174.66, 1567.98], 0.055, 'triangle', 0.09);
+  }
+
   private playArpeggio(
     freqs: number[],
     stepSec: number,

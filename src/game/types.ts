@@ -6,7 +6,28 @@ export type CameraMode = 'chase' | 'cockpit';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'upgrade' | 'wrecked' | 'gameover';
 
-export type GameOverCause = 'none' | 'fired' | 'fleet_destroyed';
+export type GameOverCause = 'none' | 'fired' | 'fleet_destroyed' | 'stranded_no_fuel';
+
+export type FuelRescueStage = 'idle' | 'approaching' | 'refueling' | 'unaffordable' | 'departing';
+
+export interface FuelRescueState {
+  stage: FuelRescueStage;
+  padId: number | null;
+  canAfford: boolean;
+  cost: number;
+  timer: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  startX: number;
+  startY: number;
+  startZ: number;
+  hoverX: number;
+  hoverY: number;
+  hoverZ: number;
+  beaconPhase: number;
+}
 
 export type OrderPhase = 'pickup' | 'deliver';
 
@@ -86,6 +107,21 @@ export interface MeteorState {
   rotY: number;
 }
 
+export type GoodieKind = 'tip' | 'fuel' | 'time' | 'repair';
+
+export interface GoodieState {
+  id: string;
+  kind: GoodieKind;
+  x: number;
+  y: number;
+  z: number;
+  baseY: number;
+  active: boolean;
+  respawnTimer: number;
+  bobPhase: number;
+  rotY: number;
+}
+
 export type TrafficStyle = 'cab' | 'sedan' | 'van' | 'coupe';
 
 export interface TrafficVehicleState {
@@ -141,6 +177,8 @@ export interface PizzaOrder {
   targetPadId: number;
   /** Remaining delivery pad IDs (1 for normal orders, 2 for VIP double orders) */
   targetPadIds: number[];
+  /** Random customer portrait path (/Kunde01.jpg../Kunde12.jpg) assigned per target pad ID */
+  customerPortraits: Record<number, string>;
   isVipDouble: boolean;
   isFragile: boolean;
   fragileIntact: boolean;
@@ -170,6 +208,8 @@ export interface ShipState {
   forwardSpool: number;
   reverseSpool: number;
   downSpool: number;
+  /** Turbo afterburner boost spool (0..1) triggered via Shift (burns extra fuel!) */
+  boostSpool: number;
   /** Retractable landing gear state (0 = retracted, 1 = extended) */
   gearDeployed: boolean;
   gearAnim: number;
@@ -197,6 +237,8 @@ export interface InputState {
   reverse: boolean;
   turnLeft: boolean;
   turnRight: boolean;
+  /** Shift key: short turbo boost (higher fuel consumption) */
+  boost: boolean;
   /** Optional analog stick input (-1..1) from mobile virtual pad */
   analogForward: number;
   analogTurn: number;
@@ -207,7 +249,12 @@ export interface DeliveryBanner {
   title: string;
   detail: string;
   bonusText: string;
+  titleEn?: string;
+  detailEn?: string;
+  bonusTextEn?: string;
   kind: 'delivery' | 'pickup' | 'warning';
+  /** Optional character portrait image path (/KundeXX.jpg, /Koch.jpg, /Mechaniker.jpg, /Polizei.jpg, /Tankwart.jpg) */
+  portrait?: string;
   expiresAt: number;
 }
 
@@ -246,6 +293,7 @@ export interface HudSnapshot {
   speedTotal: number;
   speedVertical: number;
   liftSpool: number;
+  boostActive: boolean;
   gearDeployed: boolean;
   autoGear: boolean;
   landedPadId: number | null;
@@ -272,6 +320,8 @@ export interface WorldState {
   meteors: MeteorState[];
   traffic: TrafficVehicleState[];
   police: PoliceState;
+  fuelRescue: FuelRescueState;
+  goodies: GoodieState[];
   order: PizzaOrder;
   shift: ShiftConfig;
   garage: GarageState;

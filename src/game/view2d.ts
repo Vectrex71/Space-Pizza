@@ -27,9 +27,8 @@ export function renderView2D(
   ctx.save();
   ctx.scale(dpr, dpr);
 
-  // Unified orbital radar surface
-  ctx.fillStyle = '#0e1526';
-  ctx.fillRect(0, 0, cssW, cssH);
+  // Transparent canvas — frameless circular radar disc (no window bezel or header text)
+  ctx.clearRect(0, 0, cssW, cssH);
 
   const { ship, platforms, obstacles, meteors, order, bounds, shift } = world;
   const activeTargetIds =
@@ -37,47 +36,51 @@ export function renderView2D(
   const activeColor =
     order.phase === 'pickup' ? PALETTE_HEX.saffronGold : PALETTE_HEX.mintTeal;
 
-  const margin = compact ? 10 : 16;
-  const marginTop = compact ? 22 : 28;
-  const availW = Math.max(20, cssW - margin * 2);
-  const availH = Math.max(20, cssH - marginTop - margin);
-  const size = Math.min(availW, availH);
+  const margin = compact ? 10 : 14;
+  const size = Math.max(40, Math.min(cssW, cssH) - margin * 2);
   const ox = (cssW - size) / 2;
-  const oy = marginTop + (availH - size) / 2;
+  const oy = (cssH - size) / 2;
 
   const mapX = (wx: number) => ox + ((wx - bounds.minX) / (bounds.maxX - bounds.minX)) * size;
   const mapZ = (wz: number) => oy + ((wz - bounds.minZ) / (bounds.maxZ - bounds.minZ)) * size;
 
-  // Radar frame & range rings
   const cx = ox + size / 2;
   const cy = oy + size / 2;
-  ctx.strokeStyle = 'rgba(232, 224, 210, 0.13)';
+  const outerR = size * 0.5;
+  const pol = world.police;
+  const polBlue = Math.sin(pol.sirenPhase) >= 0;
+
+  // Subtle translucent circular backing so blips stay readable without any window box
+  ctx.fillStyle = 'rgba(6, 12, 24, 0.46)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Concentric radar range rings only (no square frame)
+  ctx.strokeStyle =
+    pol.behavior === 'chasing'
+      ? polBlue
+        ? 'rgba(59, 130, 246, 0.48)'
+        : 'rgba(239, 68, 68, 0.48)'
+      : 'rgba(186, 230, 253, 0.16)';
   ctx.lineWidth = 1;
   for (const frac of [0.25, 0.5]) {
     ctx.beginPath();
     ctx.arc(cx, cy, size * frac, 0, Math.PI * 2);
     ctx.stroke();
   }
-  ctx.strokeRect(ox, oy, size, size);
 
   const sx = mapX(ship.x);
   const sz = mapZ(ship.z);
 
   // Dashed route lines from ship to all active target pad(s) (supports VIP double orders)
-  let nearestPad = platforms.find((p) => p.id === activeTargetIds[0]);
-  let nearestDist = Infinity;
   for (const tid of activeTargetIds) {
     const tPad = platforms.find((p) => p.id === tid);
     if (!tPad) continue;
-    const d = Math.hypot(tPad.x - ship.x, tPad.y - ship.y, tPad.z - ship.z);
-    if (d < nearestDist) {
-      nearestDist = d;
-      nearestPad = tPad;
-    }
     const tx = mapX(tPad.x);
     const tz = mapZ(tPad.z);
     ctx.strokeStyle = activeColor;
-    ctx.lineWidth = 1.35;
+    ctx.lineWidth = 1.45;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(sx, sz);
@@ -123,13 +126,11 @@ export function renderView2D(
   }
 
   // Space-Polizei Cruiser (flashing Red / Blue diamond + pursuit vector when chasing!)
-  const pol = world.police;
   const polX = mapX(pol.x);
   const polZ = mapZ(pol.z);
-  const polBlue = Math.sin(pol.sirenPhase) >= 0;
   if (pol.behavior === 'chasing') {
-    ctx.strokeStyle = polBlue ? 'rgba(59, 130, 246, 0.7)' : 'rgba(239, 68, 68, 0.7)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = polBlue ? 'rgba(59, 130, 246, 0.72)' : 'rgba(239, 68, 68, 0.72)';
+    ctx.lineWidth = 1.25;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
     ctx.moveTo(polX, polZ);
@@ -154,8 +155,6 @@ export function renderView2D(
     const pr = Math.max(baseMinR, (p.radius / (bounds.maxX - bounds.minX)) * size);
     const isActive = activeTargetIds.includes(p.id);
 
-    const isFuelLow = Boolean(p.isFuelStation) && shift.fuelEnabled && ship.fuel <= 28;
-    const fuelPulse = isFuelLow && Math.sin(world.elapsed * 10) > 0;
     const isGarageReady = Boolean(p.isGarage) && world.garage.status === 'ready';
     const isGarageNeeded = Boolean(p.isGarage) && world.garage.status === 'none' && ship.hull <= 20;
     const garagePulse = (isGarageReady || isGarageNeeded) && Math.sin(world.elapsed * 9) > 0;
@@ -171,19 +170,17 @@ export function renderView2D(
     ctx.closePath();
     ctx.fillStyle = isActive
       ? order.phase === 'pickup'
-        ? 'rgba(242, 169, 59, 0.24)'
-        : 'rgba(56, 217, 169, 0.24)'
+        ? 'rgba(242, 169, 59, 0.28)'
+        : 'rgba(56, 217, 169, 0.28)'
       : p.isFuelStation
-        ? fuelPulse
-          ? 'rgba(239, 68, 68, 0.55)'
-          : 'rgba(220, 38, 38, 0.34)'
+        ? 'rgba(220, 38, 38, 0.36)'
         : p.isGarage
           ? garagePulse
-            ? 'rgba(56, 189, 248, 0.52)'
-            : 'rgba(29, 78, 216, 0.38)'
+            ? 'rgba(56, 189, 248, 0.54)'
+            : 'rgba(29, 78, 216, 0.4)'
           : 'rgba(38, 48, 68, 0.85)';
     ctx.fill();
-    ctx.lineWidth = isActive || fuelPulse || garagePulse ? 2.1 : p.isFuelStation || p.isGarage ? 1.8 : 1.2;
+    ctx.lineWidth = isActive || garagePulse ? 2.1 : p.isFuelStation || p.isGarage ? 1.8 : 1.2;
     ctx.strokeStyle = isActive
       ? activeColor
       : p.isFuelStation
@@ -228,7 +225,7 @@ export function renderView2D(
   const rightX = Math.cos(ship.yaw);
   const rightZ = -Math.sin(ship.yaw);
 
-  ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.18)';
   ctx.beginPath();
   ctx.moveTo(sx, sz);
   const coneLen = 18;
@@ -245,34 +242,6 @@ export function renderView2D(
   ctx.lineTo(sx - fwdX * r * 0.8 + rightX * r * 0.8, sz - fwdZ * r * 0.8 + rightZ * r * 0.8);
   ctx.closePath();
   ctx.fill();
-
-  // Compact Radar Header
-  const isPoliceChasing = pol.behavior === 'chasing';
-  ctx.fillStyle = isPoliceChasing
-    ? polBlue
-      ? '#60a5fa'
-      : '#f87171'
-    : world.windGustActive
-      ? '#f59e0b'
-      : '#94a3b8';
-  ctx.font = '700 9.5px "Oxanium", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  const leftLabel = isPoliceChasing
-    ? 'POLIZEI!'
-    : world.windGustActive
-      ? world.windX > 0
-        ? 'WIND →'
-        : '← WIND'
-      : 'RADAR';
-  ctx.fillText(leftLabel, margin, 14);
-
-  if (nearestPad) {
-    ctx.fillStyle = activeColor;
-    ctx.font = '700 9.5px "JetBrains Mono", monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(`${nearestPad.code} · ${Math.round(nearestDist)}m`, cssW - margin, 14);
-  }
 
   ctx.restore();
 }

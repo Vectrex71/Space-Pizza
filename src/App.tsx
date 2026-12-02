@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown,
+  ArrowDownToLine,
   Eye,
-  Gamepad2,
   Home,
+  Keyboard,
   Music,
   Pause,
   RotateCcw,
@@ -19,13 +19,21 @@ import {
   ArcadeTitleOverlay,
   ArcadeUpgradeOverlay,
 } from './components/ArcadeOverlays';
-import { TouchControls } from './components/TouchControls';
+import { LanguageFlagToggle } from './components/LanguageToggle';
 import { RetroAudioEngine } from './game/audio';
 import {
   loadHighscores,
   saveHighscore,
   type HighscoreEntry,
 } from './game/highscores';
+import {
+  getBannerText,
+  getLanguage,
+  getPlatformName,
+  setLanguage,
+  UI_COPY,
+  type Language,
+} from './game/i18n';
 import { getPlatformById } from './game/levelData';
 import { BackgroundMusicPlayer } from './game/music';
 import {
@@ -36,6 +44,13 @@ import {
   stepWorld,
 } from './game/physics';
 import { SpacePizzaScene3D } from './game/scene3d';
+import {
+  getPlayerPortrait,
+  loadPlayerGender,
+  PORTRAITS,
+  savePlayerGender,
+  type PlayerGender,
+} from './game/portraits';
 import type { UpgradeOption } from './game/shifts';
 import type { CameraMode, HudSnapshot, InputState, WorldState } from './game/types';
 import { renderView2D } from './game/view2d';
@@ -47,9 +62,23 @@ const INITIAL_INPUT: InputState = {
   reverse: false,
   turnLeft: false,
   turnRight: false,
+  boost: false,
   analogForward: 0,
   analogTurn: 0,
 };
+
+function detectTouchOnlyDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarsePrimary = window.matchMedia('(pointer: coarse)').matches;
+  const noHover = window.matchMedia('(hover: none)').matches;
+  const hasFinePointer = window.matchMedia('(any-pointer: fine)').matches;
+  const ua = navigator.userAgent || '';
+  const mobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet/i.test(ua);
+  const ipadDesktopMode =
+    navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+  if (hasFinePointer && !mobileUa && !ipadDesktopMode) return false;
+  return (coarsePrimary && noHover) || mobileUa || ipadDesktopMode;
+}
 
 function formatTimer(seconds: number): string {
   const clamped = Math.max(0, seconds);
@@ -61,21 +90,39 @@ function formatTimer(seconds: number): string {
     : `${String(secs).padStart(2, '0')}.${tenths}s`;
 }
 
-/** Tiny crisp low-poly shuttle silhouette for the 3-Lives Arcade HUD */
+/** Minimalist side-profile Space Pizza shuttle icon (ceramic white, orange nose/fin, blue cockpit) */
 function ShuttleLifeIcon({ active }: { active: boolean }) {
   return (
     <svg
-      viewBox="0 0 20 14"
-      className={`h-3.5 w-5 ${active ? 'text-amber-400' : 'text-slate-700'}`}
-      fill="currentColor"
+      viewBox="0 0 32 18"
+      className={`h-4 w-7 transition-opacity ${active ? 'opacity-100 drop-shadow-[0_0_4px_rgba(249,115,22,0.35)]' : 'opacity-22 grayscale'}`}
       aria-hidden="true"
     >
-      <polygon points="10,1 16,5 19,10 14,10 13,13 7,13 6,10 1,10 4,5" />
+      {/* Rear thruster nozzle */}
+      <rect x="1.5" y="9.2" width="3.4" height="3.8" fill="#475569" />
+      <rect x="2.2" y="10.1" width="1.2" height="2" fill="#f97316" />
+      {/* Tall swept-back orange tailfin & roof rack */}
+      <polygon points="5.2,8.2 11.4,8.2 8.4,1.6 4.8,1.6" fill="#ea580c" />
+      <rect x="10.2" y="6.8" width="6.2" height="1.5" fill="#f97316" />
+      {/* Chunky ceramic-white hull + shaded underside */}
+      <polygon points="4.5,8.1 22.4,8.1 24.8,10.6 22.4,14.4 5.5,14.4 4.5,12.9" fill="#f1f5f9" />
+      <polygon points="5.5,12.8 23.4,12.8 22.4,14.4 5.5,14.4" fill="#cbd5e1" />
+      {/* Pointed orange nosecone + crisp white tip */}
+      <polygon points="22.4,8.5 29.8,11.2 22.4,13.9" fill="#f97316" />
+      <polygon points="28.1,10.6 31.0,11.2 28.1,11.8" fill="#f8fafc" />
+      {/* Blue slanted cockpit windshield */}
+      <polygon points="18.2,8.1 22.1,8.1 23.6,10.3 19.6,10.3" fill="#2563eb" />
+      <polygon points="19.1,8.4 21.6,8.4 22.6,9.7 20.1,9.7" fill="#38bdf8" />
+      {/* Orange side trim stripe */}
+      <rect x="8.6" y="11.1" width="10.4" height="1.5" rx="0.4" fill="#ea580c" />
+      {/* Minimalist landing struts */}
+      <rect x="10.2" y="14.4" width="1.5" height="2.1" fill="#64748b" />
+      <rect x="19.0" y="14.4" width="1.5" height="2.1" fill="#64748b" />
     </svg>
   );
 }
 
-/** 10-segment glowing LED arcade bar gauge for Hull & Fuel */
+/** Compact 10-segment glowing LED arcade bar gauge for horizontal Top Telemetry Strip */
 function SegmentedGauge({
   label,
   value,
@@ -89,21 +136,121 @@ function SegmentedGauge({
 }) {
   const filled = Math.ceil((Math.max(0, Math.min(100, value)) / 100) * 10);
   return (
-    <div className="flex items-center gap-2">
-      <span className="font-mono-tabular w-11 text-[10px] font-extrabold tracking-widest text-slate-300">
+    <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
+      <span className="font-mono-tabular w-10 text-[10px] font-extrabold tracking-wider text-slate-300">
         {label}
       </span>
       <div className="flex items-center gap-0.5 bg-[#040812] p-0.5 border border-slate-700/80">
         {Array.from({ length: 10 }, (_, idx) => (
           <span
             key={idx}
-            className={`h-2.5 w-2.5 ${idx < filled ? fillClass : 'bg-slate-800/80'}`}
+            className={`h-2.5 w-2 ${idx < filled ? fillClass : 'bg-slate-800/80'}`}
           />
         ))}
       </div>
       <span className="font-mono-tabular text-[11px] font-extrabold text-white">
         {statusText ?? `${value}%`}
       </span>
+    </div>
+  );
+}
+
+/** Large bouncy arcade announcer banner with spring pop-in and bounce-out */
+function BouncyArcadeBanner({
+  banner,
+  lang,
+}: {
+  banner: HudSnapshot['banner'];
+  lang: Language;
+}) {
+  const [rendered, setRendered] = useState<HudSnapshot['banner']>(banner);
+  const [exiting, setExiting] = useState(false);
+  const latestBannerRef = useRef<HudSnapshot['banner']>(banner);
+  latestBannerRef.current = banner;
+  const activeIdRef = useRef<number | null>(banner?.id ?? null);
+  const bannerId = banner?.id ?? null;
+
+  useEffect(() => {
+    const current = latestBannerRef.current;
+    if (current && bannerId !== null) {
+      activeIdRef.current = bannerId;
+      setRendered(current);
+      setExiting(false);
+      return;
+    }
+    if (activeIdRef.current === null) return;
+    setExiting(true);
+    const timer = window.setTimeout(() => {
+      activeIdRef.current = null;
+      setRendered(null);
+      setExiting(false);
+    }, 360);
+    return () => window.clearTimeout(timer);
+  }, [bannerId]);
+
+  if (!rendered) return null;
+
+  const isWarning = rendered.kind === 'warning';
+  const isDelivery = rendered.kind === 'delivery';
+  const text = getBannerText(rendered, lang);
+
+  return (
+    <div
+      key={rendered.id}
+      className={`mt-1 max-w-[92vw] ${exiting ? 'arcade-banner-out' : 'arcade-banner-in'}`}
+    >
+      <div
+        className={`arcade-skew border-2 px-5 py-2.5 sm:px-7 sm:py-3 ${
+          isWarning
+            ? 'border-red-400 bg-[#230912]/96 text-red-100 shadow-[0_7px_0_rgba(0,0,0,0.88),0_0_30px_rgba(239,68,68,0.38)]'
+            : isDelivery
+              ? 'border-emerald-400 bg-[#072019]/96 text-emerald-100 shadow-[0_7px_0_rgba(0,0,0,0.88),0_0_30px_rgba(52,211,153,0.34)]'
+              : 'border-amber-400 bg-[#1e1508]/96 text-amber-100 shadow-[0_7px_0_rgba(0,0,0,0.88),0_0_30px_rgba(251,191,36,0.32)]'
+        }`}
+      >
+        <div
+          className={`arcade-unskew flex items-center gap-3.5 sm:gap-4 ${
+            rendered.portrait ? 'text-left' : 'justify-center text-center'
+          }`}
+        >
+          {rendered.portrait && (
+            <img
+              src={rendered.portrait}
+              alt=""
+              className={`h-14 w-14 shrink-0 border-2 object-cover shadow-[0_3px_10px_rgba(0,0,0,0.65)] sm:h-16 sm:w-16 ${
+                isWarning
+                  ? 'border-red-400/90'
+                  : isDelivery
+                    ? 'border-emerald-400/90'
+                    : 'border-amber-400/90'
+              }`}
+            />
+          )}
+          <div className="min-w-0">
+            <div
+              className={`font-display text-lg font-black tracking-wider uppercase sm:text-2xl ${
+                isWarning ? 'led-red' : isDelivery ? 'led-emerald' : 'led-amber'
+              }`}
+            >
+              {text.title}
+            </div>
+            <div className="mt-0.5 font-mono-tabular text-xs font-bold text-slate-100 sm:text-sm">
+              {text.detail} ·{' '}
+              <span
+                className={`font-black ${
+                  isWarning
+                    ? 'text-red-300'
+                    : isDelivery
+                      ? 'text-emerald-300'
+                      : 'text-amber-300'
+                }`}
+              >
+                {text.bonusText}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -121,19 +268,33 @@ export default function App() {
 
   const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
   const [lookDownActive, setLookDownActive] = useState(false);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
   const [muted, setMuted] = useState(false);
   const [musicState, setMusicState] = useState<{
     ready: boolean;
     enabled: boolean;
     playing: boolean;
   }>({ ready: false, enabled: true, playing: false });
-  const [showTouch, setShowTouch] = useState(() =>
-    typeof window !== 'undefined'
-      ? window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900
-      : false
+  const [isTouchOnlyDevice, setIsTouchOnlyDevice] = useState<boolean>(() =>
+    detectTouchOnlyDevice()
   );
+  const [keyboardDetected, setKeyboardDetected] = useState(false);
+  const [playerGender, setPlayerGender] = useState<PlayerGender>(() => loadPlayerGender());
+  const [lang, setLangState] = useState<Language>(() => getLanguage());
   const [webglLost, setWebglLost] = useState(false);
+
+  const handleChangeLanguage = useCallback((nextLang: Language) => {
+    setLanguage(nextLang);
+    setLangState(nextLang);
+  }, []);
+
+  const handleSelectPlayerGender = useCallback(
+    (gender: PlayerGender) => {
+      setPlayerGender(gender);
+      savePlayerGender(gender);
+      musicRef.current?.unlockAndPlayIfReady();
+    },
+    []
+  );
   const [highscores, setHighscores] = useState<HighscoreEntry[]>(() => loadHighscores());
   const [hud, setHud] = useState<HudSnapshot>(() => buildHudSnapshot(worldRef.current));
 
@@ -145,20 +306,57 @@ export default function App() {
     musicRef.current?.unlockAndPlayIfReady();
   }, []);
 
-  // Initialize persistent background music player
+  // Keep touch-only device check synced on viewport/pointer changes
+  useEffect(() => {
+    const syncDeviceType = () => {
+      setIsTouchOnlyDevice(detectTouchOnlyDevice());
+    };
+    const coarseMq = window.matchMedia('(pointer: coarse)');
+    const hoverMq = window.matchMedia('(hover: none)');
+    coarseMq.addEventListener?.('change', syncDeviceType);
+    hoverMq.addEventListener?.('change', syncDeviceType);
+    window.addEventListener('resize', syncDeviceType);
+    return () => {
+      coarseMq.removeEventListener?.('change', syncDeviceType);
+      hoverMq.removeEventListener?.('change', syncDeviceType);
+      window.removeEventListener('resize', syncDeviceType);
+    };
+  }, []);
+
+  // Initialize persistent background music player (Menu track in menu, Gaming track in-game)
   useEffect(() => {
     const player = new BackgroundMusicPlayer((next) => {
       setMusicState(next);
     });
     musicRef.current = player;
+    const initialMode =
+      worldRef.current.phase === 'title' || worldRef.current.phase === 'gameover' ? 'menu' : 'game';
+    player.setMode(initialMode);
     void player.init();
+
+    // Unlock menu audio on first interaction if browser autoplay was initially blocked
+    const unlockOnGesture = () => {
+      musicRef.current?.unlockAndPlayIfReady();
+    };
+    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { passive: true });
+
     return () => {
+      window.removeEventListener('pointerdown', unlockOnGesture);
+      window.removeEventListener('keydown', unlockOnGesture);
       player.dispose();
       musicRef.current = null;
     };
   }, []);
 
+  // Automatically switch between Menu MP3 and Gaming Track MP3 when phase changes
+  useEffect(() => {
+    const mode = hud.phase === 'title' || hud.phase === 'gameover' ? 'menu' : 'game';
+    musicRef.current?.setMode(mode);
+  }, [hud.phase]);
+
   const handleStartOrReset = useCallback(() => {
+    musicRef.current?.setMode('game');
     unlockAudio();
     resetRun(worldRef.current, true);
     audioRef.current?.playPickupChime();
@@ -170,6 +368,7 @@ export default function App() {
     lookDownRef.current = false;
     setLookDownActive(false);
     resetRun(worldRef.current, false);
+    musicRef.current?.setMode('menu');
     setHud(buildHudSnapshot(worldRef.current));
   }, []);
 
@@ -238,7 +437,12 @@ export default function App() {
   // Keyboard bindings
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat && (e.code === 'KeyH' || e.code === 'KeyC' || e.code === 'KeyP' || e.code === 'Escape')) {
+      // Any physical keyboard press immediately unlocks the game on tablets with an attached keyboard
+      if (e.code && e.code !== 'Unidentified') {
+        setKeyboardDetected(true);
+      }
+
+      if (e.repeat && (e.code === 'KeyC' || e.code === 'KeyP' || e.code === 'Escape')) {
         return;
       }
 
@@ -272,11 +476,6 @@ export default function App() {
             inp.lift = true;
           }
           break;
-        case 'ShiftLeft':
-        case 'ShiftRight':
-        case 'KeyQ':
-          inp.down = true;
-          break;
         case 'KeyW':
         case 'ArrowUp':
           if (worldRef.current.phase === 'playing') {
@@ -306,20 +505,23 @@ export default function App() {
             inp.turnRight = true;
           }
           break;
+        case 'ShiftLeft':
+        case 'ShiftRight':
+          if (worldRef.current.phase === 'playing') {
+            unlockAudio();
+            inp.boost = true;
+          }
+          break;
         case 'KeyC':
           if (worldRef.current.phase === 'playing') {
             handleToggleCamera();
           }
           break;
         case 'KeyF':
+        case 'KeyV':
           if (worldRef.current.phase === 'playing' && !lookDownRef.current) {
             lookDownRef.current = true;
             setLookDownActive(true);
-          }
-          break;
-        case 'KeyH':
-          if (worldRef.current.phase === 'playing') {
-            setDockCollapsed((prev) => !prev);
           }
           break;
         case 'KeyP':
@@ -359,11 +561,6 @@ export default function App() {
         case 'KeyE':
           inp.lift = false;
           break;
-        case 'ShiftLeft':
-        case 'ShiftRight':
-        case 'KeyQ':
-          inp.down = false;
-          break;
         case 'KeyW':
         case 'ArrowUp':
           inp.forward = false;
@@ -380,7 +577,12 @@ export default function App() {
         case 'ArrowRight':
           inp.turnRight = false;
           break;
+        case 'ShiftLeft':
+        case 'ShiftRight':
+          inp.boost = false;
+          break;
         case 'KeyF':
+        case 'KeyV':
           lookDownRef.current = false;
           setLookDownActive(false);
           break;
@@ -487,17 +689,37 @@ export default function App() {
         );
       }
 
+      // Trigger expanding lunar dust puff ring on platform touchdown!
+      if (events.touchdown) {
+        scene3d.triggerLandingDust(world.ship.x, world.ship.y, world.ship.z, 1.0);
+      }
+
+      // Trigger glowing spark burst when collecting a mid-air Goodie!
+      if (events.goodieCollected) {
+        scene3d.triggerGoodieBurst(
+          events.goodieCollected.x,
+          events.goodieCollected.y,
+          events.goodieCollected.z,
+          events.goodieCollected.kind
+        );
+      }
+
       // Update procedural retro audio
       const audio = audioRef.current;
       if (audio) {
-        const thrustMag = Math.max(
-          world.ship.liftSpool,
-          world.ship.forwardSpool * 0.7,
-          world.ship.reverseSpool * 0.65
+        const thrustMag = Math.min(
+          1,
+          Math.max(
+            world.ship.liftSpool,
+            world.ship.forwardSpool * 0.7,
+            world.ship.reverseSpool * 0.65
+          ) +
+            world.ship.boostSpool * 0.45
         );
         audio.updateThruster(world.phase === 'playing' ? thrustMag : 0);
         if (events.touchdown) audio.playTouchdown();
         if (events.pickup) audio.playPickupChime();
+        if (events.goodieCollected) audio.playGoodieChime();
         if (events.shiftMilestone || events.starGained) {
           audio.playShiftFanfare();
         } else if (events.delivered) {
@@ -542,6 +764,7 @@ export default function App() {
         events.policeTicket ||
         events.garageOrder ||
         events.garageRepaired ||
+        Boolean(events.goodieCollected) ||
         events.bumpSeverity > 0 ||
         events.gearAutoChanged;
 
@@ -594,6 +817,7 @@ export default function App() {
     hud.order.timeRemaining <= 14 &&
     !timerCritical;
 
+  const t = UI_COPY[lang];
   const showInGameHud =
     hud.phase === 'playing' || hud.phase === 'paused' || hud.phase === 'wrecked';
 
@@ -612,18 +836,57 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090c14]/95 p-6">
           <div className="arcade-frame max-w-sm p-6 text-center">
             <h2 className="font-display text-lg font-extrabold text-amber-400">
-              3D-Ansicht unterbrochen
+              {t.webglTitle}
             </h2>
-            <p className="mt-2 text-sm text-slate-300">
-              Der WebGL-Kontext wurde pausiert. Lade die Ansicht neu, um weiterzufliegen.
-            </p>
+            <p className="mt-2 text-sm text-slate-300">{t.webglDesc}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
               className="arcade-btn-primary mt-4 px-5 py-2 text-sm font-black text-slate-950 cursor-pointer"
             >
-              Neu laden
+              {t.reload}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Smartphone / Tablet Without Hardware Keyboard Notice */}
+      {isTouchOnlyDevice && !keyboardDetected && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#060913]/92 p-5">
+          <div className="arcade-frame w-full max-w-md overflow-hidden">
+            <div className="arcade-header-amber flex items-center justify-between px-4 py-2">
+              <span className="font-display flex items-center gap-2 text-xs font-black tracking-[0.16em]">
+                <Keyboard className="h-4 w-4" />
+                {t.kbRequiredBadge}
+              </span>
+              <span className="font-mono-tabular text-[10px] font-black tracking-wider">
+                {t.kbNoTouch}
+              </span>
+            </div>
+            <div className="p-5 text-center sm:p-6">
+              <div className="mb-3 flex justify-center">
+                <LanguageFlagToggle lang={lang} onChange={handleChangeLanguage} variant="dual" />
+              </div>
+              <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center border border-amber-400/45 bg-amber-500/12 text-amber-300">
+                <Keyboard className="h-6 w-6" />
+              </div>
+              <h2 className="font-display text-lg font-black tracking-wide text-white sm:text-xl">
+                {t.kbHeading}
+              </h2>
+              <p className="mt-2.5 text-sm leading-relaxed text-slate-300">{t.kbDesc}</p>
+              <div className="mt-4 border border-sky-400/30 bg-[#070e1d] px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
+                {t.kbHintPrefix} <span className="font-bold text-amber-300">Space Pizza</span>{' '}
+                {t.kbHintSuffix}
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2 font-mono-tabular text-[11px] font-bold text-slate-400">
+                <span className="border border-slate-700 bg-[#050812] px-2 py-0.5 text-slate-200">
+                  {t.kbKeysMove}
+                </span>
+                <span className="border border-slate-700 bg-[#050812] px-2 py-0.5 text-slate-200">
+                  {t.kbKeysThrust}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -647,7 +910,7 @@ export default function App() {
                   className="mt-2.5 border border-red-400/80 bg-red-950/85 px-3 py-0.5 font-display text-[11px] font-black tracking-[0.2em] text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.6)]"
                   style={{ opacity: Math.min(1, (hud.ceilingDanger - 0.45) * 2.2) }}
                 >
-                  ▲ MAX. FLUGHÖHE
+                  {t.maxAltitude}
                 </div>
               )}
             </div>
@@ -667,85 +930,189 @@ export default function App() {
                   className="mb-16 border border-red-400/85 bg-red-950/90 px-3 py-0.5 font-display text-[11px] font-black tracking-[0.2em] text-red-100 shadow-[0_0_16px_rgba(239,68,68,0.65)]"
                   style={{ opacity: Math.min(1, (hud.floorDanger - 0.3) * 2.0) }}
                 >
-                  ▼ GEFAHRENFELD — HOCHZIEHEN!
+                  {t.dangerFloor}
                 </div>
               )}
             </div>
           )}
 
-          {/* TOP-LEFT GAME VISOR: Mission Ribbon, Big LED Timer, Shuttles, 5★, Gauges & Police Chase */}
-          <div className="pointer-events-none fixed left-2.5 top-2.5 z-20 flex flex-col gap-2 sm:left-4 sm:top-3.5">
-            <div className="hud-visor-amber hud-corners arcade-scanlines min-w-[238px] overflow-hidden sm:min-w-[270px]">
-              {/* Top Mission Accent Bar */}
-              <div
-                className={`flex items-center justify-between px-3 py-1 ${
-                  hud.order.phase === 'pickup'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'bg-emerald-400 text-slate-950'
-                }`}
-              >
-                <span className="font-display text-xs font-black tracking-wider">
-                  {hud.order.phase === 'pickup' ? '▶ ABHOLEN' : '▶ LIEFERN'} {activeTargetCodes}
-                </span>
-                <span className="font-mono-tabular text-[10px] font-black tracking-wider">
-                  {hud.order.isFragile && hud.order.fragileIntact
-                    ? 'FRAGIL'
-                    : hud.windGustActive
-                      ? hud.windX > 0
-                        ? 'WIND →'
-                        : '← WIND'
-                      : hud.order.isVipDouble
-                        ? 'VIP x2'
-                        : hud.shift.shortName.toUpperCase()}
-                </span>
-              </div>
-
-              <div className="px-3 py-2">
-                {/* Row 1: Pad Name + Glowing LED Digital Countdown */}
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="truncate font-display text-xs font-extrabold tracking-wide text-white max-w-[140px] sm:max-w-[165px]">
-                      {activePrimaryPad.name}
-                    </div>
-                    <div className="truncate font-mono-tabular text-[10px] font-bold text-amber-200/80 max-w-[140px] sm:max-w-[165px]">
-                      {hud.order.pizzaName}
-                    </div>
-                  </div>
-
-                  <div className="border border-slate-700/90 bg-[#040813] px-2.5 py-1 text-right shrink-0">
-                    <div
-                      className={`font-mono-tabular text-xl font-black leading-none sm:text-2xl ${
-                        timerCritical
-                          ? 'led-red'
-                          : timerWarning
-                            ? 'led-amber'
-                            : hud.order.phase === 'pickup'
-                              ? 'text-slate-200'
-                              : 'led-emerald'
-                      }`}
-                    >
-                      {hud.order.phase === 'pickup'
-                        ? `${hud.order.timeLimit}s`
-                        : formatTimer(hud.order.timeRemaining)}
+          {/* ================================================================= */}
+          {/* CENTERED CONTEXTUAL ALERTS (Top center, only shown when active)   */}
+          {/* ================================================================= */}
+          <div className="pointer-events-none fixed inset-x-2.5 top-2.5 z-20 sm:inset-x-4 sm:top-3">
+            <div className="flex flex-col items-center gap-1.5">
+              {hud.phase === 'playing' && hud.policeChasing && (
+                <div className="arcade-frame-danger w-full max-w-[360px] overflow-hidden">
+                  <div className="arcade-hazard-police h-1.5 w-full" />
+                  <div className="flex items-center gap-3 px-3 py-2">
+                    <img
+                      src={PORTRAITS.polizei}
+                      alt="Space Police"
+                      className="h-12 w-12 shrink-0 border-2 border-sky-400/80 object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display flex items-center gap-1.5 text-xs font-black tracking-wider text-red-300">
+                          <ShieldAlert className="h-3.5 w-3.5 text-sky-400" />
+                          {t.policeChasing}
+                        </span>
+                        <span className="font-mono-tabular text-[10px] font-black text-amber-300">
+                          {hud.policeTicketProgress > 0.05
+                            ? t.policeTicketAlert
+                            : t.policeEvadeAlert}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 w-full border border-red-400/50 bg-[#050814]">
+                        <div
+                          className="h-full bg-gradient-to-r from-sky-400 via-amber-400 to-red-500"
+                          style={{ width: `${Math.round(hud.policeTicketProgress * 100)}%` }}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
+              )}
 
-                {/* Row 2: 3 Shuttle Lives + 5 Space-Yelp Stars */}
-                <div className="mt-2 flex items-center justify-between gap-3 border-t border-white/12 pt-1.5">
-                  <div className="flex items-center gap-1" title="Verbleibende Shuttles">
+              {hud.phase === 'playing' &&
+                hud.padDirectlyBelowId !== null &&
+                hud.landedPadId === null && (
+                  <div className="hud-visor border-emerald-400/75 px-3 py-1">
+                    <div className="flex items-center gap-3 font-mono-tabular text-xs">
+                      <span className="font-display font-black text-white">
+                        {t.approach} {getPlatformById(hud.padDirectlyBelowId, platforms).code}
+                      </span>
+                      <span className="font-bold text-sky-300">{hud.altitudeToPad.toFixed(1)}m</span>
+                      <span
+                        className={`font-black ${
+                          hud.safeLandingSpeed ? 'led-emerald' : 'led-amber'
+                        }`}
+                      >
+                        {hud.safeLandingSpeed ? t.landingOk : t.brakeWarn}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+              <BouncyArcadeBanner banner={hud.banner} lang={lang} />
+            </div>
+          </div>
+
+          {/* BOTTOM-LEFT: Active Mission Tab + Unified Telemetry Strip (seamless L-shape) */}
+          <div className="pointer-events-none fixed bottom-3 left-3 z-20 flex max-w-[calc(100vw-180px)] flex-col items-stretch sm:left-4 sm:max-w-[calc(100vw-216px)]">
+            {/* Active Mission Tab docked seamlessly above the Countdown Timer */}
+            <div className="flex w-full items-end">
+              <div className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 border-x border-t border-white/12 bg-[#060b17]/78 px-3 pt-1.5 pb-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <img
+                    src={
+                      hud.refueling
+                        ? PORTRAITS.tankwart
+                        : hud.order.phase === 'pickup'
+                          ? hud.stars <= 2
+                            ? PORTRAITS.kochBoese
+                            : PORTRAITS.koch
+                          : hud.order.customerPortraits[hud.order.targetPadId] ?? '/Kunde01.jpg'
+                    }
+                    alt=""
+                    className="h-6 w-6 shrink-0 border border-white/25 object-cover"
+                  />
+                  <span
+                    className={`px-2 py-0.5 font-display text-[11px] font-black tracking-wider whitespace-nowrap shrink-0 ${
+                      hud.order.phase === 'pickup'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-emerald-400 text-slate-950'
+                    }`}
+                  >
+                    {hud.order.phase === 'pickup' ? t.missionPickup : t.missionDeliver}{' '}
+                    {activeTargetCodes}
+                  </span>
+
+                  <span className="truncate font-display text-xs font-extrabold text-white max-w-[200px]">
+                    {getPlatformName(activePrimaryPad, lang)}
+                  </span>
+
+                  {(hud.order.isVipDouble || (hud.order.isFragile && hud.order.fragileIntact) || hud.windGustActive) && (
+                    <span className="font-mono-tabular text-[10px] font-black tracking-wider text-amber-300 whitespace-nowrap shrink-0">
+                      {hud.order.isFragile && hud.order.fragileIntact
+                        ? t.fragileTag
+                        : hud.windGustActive
+                          ? hud.windX > 0
+                            ? 'WIND →'
+                            : '← WIND'
+                          : 'VIP x2'}
+                    </span>
+                  )}
+                </div>
+
+                {/* Police Warnings (only when present) */}
+                {hud.policeWarnings > 0 && (
+                  <>
+                    <div className="h-4 w-px bg-white/15" aria-hidden="true" />
+                    <div className="flex items-center gap-1 font-mono-tabular text-[11px] font-extrabold text-red-300 whitespace-nowrap shrink-0">
+                      <ShieldAlert className="h-3.5 w-3.5 text-red-400" />
+                      <span>
+                        {t.warningLabel} {hud.policeWarnings}/{hud.maxPoliceWarnings}
+                      </span>
+                      <span className="text-red-400/90">(-{hud.policeFines})</span>
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="flex-1 border-b border-white/12" aria-hidden="true" />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 bg-[#060b17]/78 border-x border-b border-white/12 px-3.5 py-2 shadow-[0_4px_16px_rgba(0,0,0,0.5)]">
+              {/* Digital Countdown Timer */}
+              <div className="flex flex-col items-start shrink-0">
+                <span
+                  className={`font-mono-tabular text-[10px] font-extrabold tracking-widest ${
+                    hud.order.phase === 'pickup' ? 'text-amber-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {hud.order.phase === 'pickup' ? t.timerTarget : t.timerTime} · {activeTargetCodes}
+                </span>
+                <div
+                  className={`font-mono-tabular text-3xl font-black leading-none sm:text-4xl ${
+                    timerCritical
+                      ? 'led-red'
+                      : timerWarning
+                        ? 'led-amber'
+                        : hud.order.phase === 'pickup'
+                          ? 'text-slate-100'
+                          : 'led-emerald'
+                  }`}
+                >
+                  {hud.order.phase === 'pickup'
+                    ? `${hud.order.timeLimit}s`
+                    : formatTimer(hud.order.timeRemaining)}
+                </div>
+              </div>
+
+              <div className="hidden sm:block h-10 w-px bg-white/12" aria-hidden="true" />
+
+              {/* Shuttle Lives & 5-Star Rating */}
+              <div className="flex flex-col justify-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-2 whitespace-nowrap" title={t.shipsTitle}>
+                  <span className="font-mono-tabular w-[68px] text-[10px] font-extrabold tracking-wider text-slate-300">
+                    {t.shipsLabel}
+                  </span>
+                  <div className="flex items-center gap-1">
                     {Array.from({ length: hud.maxLives }, (_, i) => (
                       <ShuttleLifeIcon key={i} active={i < hud.lives} />
                     ))}
                   </div>
-
-                  <div className="flex items-center gap-0.5" title="Space-Yelp Kundenbewertung">
+                </div>
+                <div className="flex items-center gap-2 whitespace-nowrap" title={t.ratingTitle}>
+                  <span className="font-mono-tabular w-[68px] text-[10px] font-extrabold tracking-wider text-slate-300">
+                    {t.ratingLabel}
+                  </span>
+                  <div className="flex items-center gap-0.5">
                     {Array.from({ length: hud.maxStars }, (_, i) => {
                       const lit = i < hud.stars;
                       return (
                         <Star
                           key={i}
-                          className={`h-4 w-4 ${
+                          className={`h-3.5 w-3.5 ${
                             lit
                               ? hud.stars <= 1
                                 ? 'fill-red-400 text-red-400'
@@ -757,207 +1124,259 @@ export default function App() {
                     })}
                   </div>
                 </div>
+              </div>
 
-                {/* Row 3: Glowing LED Hull & Fuel Gauges */}
-                <div className="mt-1.5 space-y-1 border-t border-white/12 pt-1.5">
+              <div className="hidden sm:block h-10 w-px bg-white/12" aria-hidden="true" />
+
+              {/* Hull & Tank Gauges (+ Garage indicator when active) */}
+              <div className="flex flex-col justify-center gap-1.5 shrink-0">
+                <SegmentedGauge
+                  label={t.hullLabel}
+                  value={hud.hull}
+                  fillClass={
+                    hud.hull <= 30
+                      ? 'bg-red-500 shadow-[0_0_6px_#ef4444]'
+                      : hud.hull <= 60
+                        ? 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'
+                        : 'bg-emerald-400 shadow-[0_0_6px_#34d399]'
+                  }
+                />
+                {hud.fuelEnabled && (
                   <SegmentedGauge
-                    label="RUMPF"
-                    value={hud.hull}
+                    label={t.tankLabel}
+                    value={hud.fuel}
                     fillClass={
-                      hud.hull <= 30
-                        ? 'bg-red-500 shadow-[0_0_6px_#ef4444]'
-                        : hud.hull <= 60
-                          ? 'bg-amber-400 shadow-[0_0_6px_#fbbf24]'
-                          : 'bg-emerald-400 shadow-[0_0_6px_#34d399]'
-                    }
-                  />
-                  {hud.fuelEnabled && (
-                    <SegmentedGauge
-                      label="TANK"
-                      value={hud.fuel}
-                      fillClass={
-                        hud.refueling
+                      hud.boostActive
+                        ? 'bg-cyan-300 shadow-[0_0_8px_#38bdf8]'
+                        : hud.refueling
                           ? 'bg-sky-400 shadow-[0_0_6px_#38bdf8]'
                           : hud.fuel <= 20
                             ? 'bg-red-500 shadow-[0_0_6px_#ef4444]'
                             : hud.fuel <= 40
                               ? 'bg-amber-400'
                               : 'bg-sky-400'
-                      }
-                      statusText={hud.refueling ? `TANKEN ${hud.fuel}%` : `${hud.fuel}%`}
-                    />
+                    }
+                    statusText={
+                      hud.boostActive
+                        ? `${t.keyBoost} ${hud.fuel}%`
+                        : hud.refueling
+                          ? `${t.refuelingWord} ${hud.fuel}%`
+                          : `${hud.fuel}%`
+                    }
+                  />
+                )}
+                {(hud.garageStatus !== 'none' || hud.hull <= 20) && (
+                  <span
+                    className={`flex items-center gap-1 font-mono-tabular text-[10px] font-extrabold whitespace-nowrap ${
+                      hud.garageStatus === 'ready'
+                        ? 'text-emerald-300'
+                        : hud.garageStatus === 'ordered'
+                          ? 'text-amber-300'
+                          : 'text-sky-300'
+                    }`}
+                  >
+                    <Wrench className="h-3 w-3" />
+                    {hud.garageStatus === 'ready'
+                      ? t.garPartReady
+                      : hud.garageStatus === 'ordered'
+                        ? `GAR: +${hud.deliveriesToNextShift} ${hud.deliveriesToNextShift === 1 ? t.pizzaSingular : t.pizzaPlural}`
+                        : t.garOrderPart}
+                  </span>
+                )}
+              </div>
+
+              <div className="hidden sm:block h-10 w-px bg-white/12" aria-hidden="true" />
+
+              {/* Pizzas Delivered & Remaining for Next Shift */}
+              <div className="flex flex-col justify-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-2 whitespace-nowrap">
+                  <span className="font-mono-tabular w-12 text-[10px] font-extrabold tracking-wider text-slate-300">
+                    {t.pizzasLabel}
+                  </span>
+                  <span className="font-mono-tabular text-[11px] font-extrabold text-sky-300">
+                    {hud.deliveries}
+                  </span>
+                  {hud.streak >= 2 && (
+                    <span className="font-mono-tabular led-emerald text-[10px] font-black">
+                      x{hud.streak}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 whitespace-nowrap">
+                  <span className="font-mono-tabular w-12 text-[10px] font-extrabold tracking-wider text-slate-300">
+                    {t.shiftLabel}
+                  </span>
+                  <span className="font-mono-tabular text-[11px] font-extrabold text-white">
+                    +{hud.deliveriesToNextShift}
+                  </span>
+                </div>
+              </div>
+
+              <div className="hidden sm:block h-10 w-px bg-white/12" aria-hidden="true" />
+
+              {/* Digital Score Readout (+ compact Tip balance when fuel is active) */}
+              <div className="flex flex-col items-start shrink-0">
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="font-mono-tabular text-[10px] font-extrabold tracking-widest text-amber-400">
+                    {t.scoreLabel}
+                  </span>
+                  {hud.fuelEnabled && (
+                    <span
+                      className={`font-mono-tabular text-[10px] font-extrabold tracking-wider ${
+                        hud.totalTips >= 80 ? 'text-emerald-300' : 'text-red-400'
+                      }`}
+                      title={`${t.tipsLabel}: ${hud.totalTips} Cr`}
+                    >
+                      {t.tipsShort} {hud.totalTips}
+                    </span>
+                  )}
+                </div>
+                <div className="font-mono-tabular led-amber text-3xl font-black leading-none sm:text-4xl">
+                  {String(hud.score).padStart(5, '0')}
+                </div>
+              </div>
+
+              <div className="hidden sm:block h-10 w-px bg-white/12" aria-hidden="true" />
+
+              {/* Compact 2-Row Icon-Only Controls (Flag sits directly beside Home on bottom row!) */}
+              <div className="pointer-events-auto flex flex-col gap-1 shrink-0">
+                {/* Top Row: Camera, Audio Mute, Restart, and Cockpit Look-Down [F] */}
+                <div className="flex items-center gap-1">
+                  {/* Camera Toggle: Cockpit / Chase [C] */}
+                  <button
+                    type="button"
+                    onClick={handleToggleCamera}
+                    className={`flex h-6 w-7 items-center justify-center cursor-pointer ${
+                      cameraMode === 'cockpit'
+                        ? 'cockpit-switch-active-amber text-amber-200'
+                        : 'cockpit-switch text-slate-200 hover:text-amber-300'
+                    }`}
+                    aria-label={cameraMode === 'cockpit' ? t.cameraExterior : t.cameraCockpit}
+                    title={cameraMode === 'cockpit' ? t.cameraExterior : t.cameraCockpit}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                  </button>
+
+                  {/* Audio Mute Toggle */}
+                  <button
+                    type="button"
+                    onClick={handleToggleMute}
+                    className={`flex h-6 w-7 items-center justify-center cursor-pointer ${
+                      muted
+                        ? 'cockpit-switch text-slate-500 hover:text-amber-300'
+                        : 'cockpit-switch text-slate-200 hover:text-amber-300'
+                    }`}
+                    aria-label={muted ? t.unmuteAudio : t.muteAudio}
+                    title={muted ? t.unmuteAudio : t.muteAudio}
+                  >
+                    {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                  </button>
+
+                  {/* Restart Run */}
+                  <button
+                    type="button"
+                    onClick={handleStartOrReset}
+                    className="cockpit-switch flex h-6 w-7 items-center justify-center text-slate-200 hover:text-amber-300 cursor-pointer"
+                    aria-label={t.restartTitle}
+                    title={t.restartTitle}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+
+                  {/* Hold-to-Look-Down through Crane Glass Floor [F] (Cockpit only) */}
+                  {cameraMode === 'cockpit' && (
+                    <button
+                      type="button"
+                      onPointerDown={() => {
+                        lookDownRef.current = true;
+                        setLookDownActive(true);
+                      }}
+                      onPointerUp={() => {
+                        lookDownRef.current = false;
+                        setLookDownActive(false);
+                      }}
+                      onPointerLeave={() => {
+                        lookDownRef.current = false;
+                        setLookDownActive(false);
+                      }}
+                      onPointerCancel={() => {
+                        lookDownRef.current = false;
+                        setLookDownActive(false);
+                      }}
+                      className={`flex h-6 w-7 items-center justify-center cursor-pointer ${
+                        lookDownActive
+                          ? 'cockpit-switch-active-emerald text-emerald-200'
+                          : 'cockpit-switch text-slate-200 hover:text-emerald-300'
+                      }`}
+                      aria-label={t.lookDownTitle}
+                      title={t.lookDownTitle}
+                    >
+                      <ArrowDownToLine className="h-3.5 w-3.5" />
+                    </button>
                   )}
                 </div>
 
-                {/* Garage Spare-Part Status Strip (only shown when damaged >=80% or part ordered/ready) */}
-                {(hud.garageStatus !== 'none' || hud.hull <= 20) && (
-                  <div
-                    className={`mt-2 flex items-center justify-between border-t px-2 py-1 font-mono-tabular text-[10px] font-extrabold ${
-                      hud.garageStatus === 'ready'
-                        ? 'border-emerald-400/45 bg-emerald-950/55 text-emerald-200'
-                        : hud.garageStatus === 'ordered'
-                          ? 'border-amber-400/45 bg-amber-950/50 text-amber-200'
-                          : 'border-sky-400/45 bg-sky-950/55 text-sky-200'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1">
-                      <Wrench className="h-3.5 w-3.5" />
-                      {hud.garageStatus === 'ready'
-                        ? 'GAR: TEIL DA!'
-                        : hud.garageStatus === 'ordered'
-                          ? 'GAR: BESTELLT'
-                          : 'GAR: TEIL ORDERN'}
-                    </span>
-                    <span>
-                      {hud.garageStatus === 'ready'
-                        ? 'REPARIEREN'
-                        : hud.garageStatus === 'ordered'
-                          ? `+${hud.deliveriesToNextShift} PIZZEN`
-                          : '≥80% SCHADEN'}
-                    </span>
-                  </div>
-                )}
-
-                {/* Row 4: Space-Polizei Warnings Record (shown as soon as player has 1+ ticket) */}
-                {hud.policeWarnings > 0 && (
-                  <div className="mt-2 flex items-center justify-between border-t border-red-500/35 bg-red-950/45 px-2 py-1 font-mono-tabular text-[10px] font-extrabold text-red-200">
-                    <span className="flex items-center gap-1">
-                      <ShieldAlert className="h-3.5 w-3.5 text-red-400" />
-                      VERWARNUNG {hud.policeWarnings}/{hud.maxPoliceWarnings}
-                    </span>
-                    <span className="text-red-300">-{hud.policeFines} Cr</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* LIVE SPACE-POLIZEI PURSUIT ALERT VISOR (appears whenever cruiser chases you!) */}
-            {hud.phase === 'playing' && hud.policeChasing && (
-              <div className="arcade-frame-danger overflow-hidden">
-                <div className="arcade-hazard-police h-2 w-full" />
-                <div className="px-3 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-display flex items-center gap-1.5 text-xs font-black tracking-wider text-red-300">
-                      <ShieldAlert className="h-4 w-4 text-sky-400" />
-                      SPACE-POLIZEI JAGT DICH!
-                    </span>
-                    <span className="font-mono-tabular text-[10px] font-black text-amber-300">
-                      {hud.policeTicketProgress > 0.05 ? 'STRAFZETTEL!' : 'ABHÄNGEN!'}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 h-2 w-full border border-red-400/50 bg-[#050814]">
-                    <div
-                      className="h-full bg-gradient-to-r from-sky-400 via-amber-400 to-red-500"
-                      style={{ width: `${Math.round(hud.policeTicketProgress * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Compact Landing Approach Target-Lock Callout */}
-            {hud.phase === 'playing' &&
-              hud.padDirectlyBelowId !== null &&
-              hud.landedPadId === null && (
-                <div className="hud-visor border-emerald-400/75 px-3 py-1.5">
-                  <div className="flex items-center justify-between gap-3 font-mono-tabular text-xs">
-                    <span className="font-display font-black text-white">
-                      ANFLUG {getPlatformById(hud.padDirectlyBelowId, platforms).code}
-                    </span>
-                    <span className="font-bold text-sky-300">{hud.altitudeToPad.toFixed(1)}m</span>
-                    <span
-                      className={`font-black ${
-                        hud.safeLandingSpeed ? 'led-emerald' : 'led-amber'
+                {/* Bottom Row: Music, Pause, Home, and Instant DE/EN Language Flag right beside Home */}
+                <div className="flex items-center gap-1">
+                  {/* Music Toggle */}
+                  {musicState.ready && (
+                    <button
+                      type="button"
+                      onClick={handleToggleMusic}
+                      className={`flex h-6 w-7 items-center justify-center cursor-pointer ${
+                        musicState.enabled
+                          ? 'cockpit-switch-active-emerald text-emerald-200'
+                          : 'cockpit-switch text-slate-500 hover:text-slate-200'
                       }`}
+                      aria-label={musicState.enabled ? t.musicOff : t.musicOn}
+                      title={musicState.enabled ? t.musicOnTitle : t.musicOffTitle}
                     >
-                      {hud.safeLandingSpeed ? 'LANDUNG OK' : 'BREMSEN!'}
-                    </span>
-                  </div>
+                      <Music className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+
+                  {/* Pause Toggle */}
+                  <button
+                    type="button"
+                    onClick={handleTogglePause}
+                    className={`flex h-6 w-7 items-center justify-center cursor-pointer ${
+                      hud.phase === 'paused'
+                        ? 'cockpit-switch-active-amber text-amber-200'
+                        : 'cockpit-switch text-slate-200 hover:text-amber-300'
+                    }`}
+                    aria-label={t.pauseTitle}
+                    title={t.pauseTitle}
+                  >
+                    <Pause className="h-3.5 w-3.5" />
+                  </button>
+
+                  {/* Return to Main Menu */}
+                  <button
+                    type="button"
+                    onClick={handleReturnToMenu}
+                    className="cockpit-switch flex h-6 w-7 items-center justify-center text-slate-200 hover:text-amber-300 cursor-pointer"
+                    aria-label={t.menuTitle}
+                    title={t.menuTitle}
+                  >
+                    <Home className="h-3.5 w-3.5" />
+                  </button>
+
+                  {/* Instant DE/EN Language Flag Toggle (directly beside Home on bottom row) */}
+                  <LanguageFlagToggle
+                    lang={lang}
+                    onChange={handleChangeLanguage}
+                    variant="compact"
+                  />
                 </div>
-              )}
-          </div>
-
-          {/* TOP-RIGHT GAME VISOR: Glowing LED Arcade Score + Tactical Orbital Radar Bezel (exact matching widths) */}
-          <div className="pointer-events-none fixed right-2.5 top-2.5 z-20 flex w-[170px] flex-col items-stretch gap-2 sm:right-4 sm:top-3.5 sm:w-[198px]">
-            <div className="hud-visor-amber hud-corners w-full px-3 py-2 text-right">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-display text-[10px] font-black tracking-[0.18em] text-amber-400">
-                  SCORE
-                </span>
-                <span className="font-mono-tabular led-amber text-2xl font-black leading-none sm:text-[28px]">
-                  {String(hud.score).padStart(5, '0')}
-                </span>
-              </div>
-              <div className="mt-1 flex items-center justify-between gap-1 font-mono-tabular text-[10px] font-bold text-slate-200 whitespace-nowrap">
-                <span className="text-sky-300">{hud.deliveries} PIZZEN</span>
-                <span className="text-slate-600">|</span>
-                <span className="text-slate-300">+{hud.deliveriesToNextShift} SCHICHT</span>
-                {hud.streak >= 2 && (
-                  <>
-                    <span className="text-slate-600">|</span>
-                    <span className="led-emerald font-black">x{hud.streak}</span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Tactical Orbital Sector Radar Bezel (exact width match to Score Visor) */}
-            <div
-              className={`hud-corners w-full overflow-hidden border-2 bg-[#060b16]/94 shadow-xl ${
-                hud.policeChasing
-                  ? 'border-red-500 shadow-[0_0_18px_rgba(239,68,68,0.4)]'
-                  : 'border-sky-400/65'
-              }`}
-            >
-              <div
-                className={`px-2 py-0.5 text-center font-mono-tabular text-[9px] font-black tracking-[0.2em] ${
-                  hud.policeChasing
-                    ? 'bg-red-600 text-white'
-                    : 'bg-sky-500/20 text-sky-300 border-b border-sky-400/35'
-                }`}
-              >
-                {hud.policeChasing ? 'POLIZEI ALARM!' : 'RADAR · SEKTOR 07'}
-              </div>
-              <div className="aspect-square w-full">
-                <canvas ref={canvas2DRef} className="block h-full w-full" />
               </div>
             </div>
           </div>
 
-          {/* CENTER-TOP ARCADE RADIO DISPATCH STRIP */}
-          {hud.banner && (
-            <div className="pointer-events-none fixed left-1/2 top-3 z-20 -translate-x-1/2 max-w-[90vw]">
-              <div
-                className={`arcade-skew border-2 px-5 py-2 text-center shadow-[0_5px_0_rgba(0,0,0,0.85)] ${
-                  hud.banner.kind === 'warning'
-                    ? 'border-red-400 bg-[#1f0a12]/95 text-red-100'
-                    : hud.banner.kind === 'delivery'
-                      ? 'border-emerald-400 bg-[#081c16]/95 text-emerald-100'
-                      : 'border-amber-400 bg-[#1a1308]/95 text-amber-100'
-                }`}
-              >
-                <div className="arcade-unskew">
-                  <div className="font-display text-xs font-black tracking-wider sm:text-sm whitespace-nowrap">
-                    {hud.banner.title}
-                  </div>
-                  <div className="mt-0.5 font-mono-tabular text-[11px] text-slate-200 whitespace-nowrap">
-                    {hud.banner.detail} ·{' '}
-                    <span className="font-black text-white">{hud.banner.bonusText}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* BOTTOM-RIGHT: Frameless Circular Orbital Radar (no box border, no header text!) */}
+          <div className="pointer-events-none fixed bottom-2.5 right-2.5 z-20 h-[156px] w-[156px] sm:right-3.5 sm:h-[188px] sm:w-[188px]">
+            <canvas ref={canvas2DRef} className="block h-full w-full" />
+          </div>
         </>
-      )}
-
-      {/* Touch Controls for Mobile / Tablet (or when toggled on desktop) */}
-      {hud.phase === 'playing' && showTouch && (
-        <TouchControls
-          inputRef={inputRef}
-          liftSpool={hud.liftSpool}
-          onUnlockAudio={unlockAudio}
-        />
       )}
 
       {/* ARCADE OVERLAYS: Title, 5-Pizza Shift Upgrade, Luigi Abrechnung Game Over */}
@@ -967,6 +1386,10 @@ export default function App() {
           pickupPad={pickupPad}
           deliveryPad={deliveryPad}
           highscores={highscores}
+          playerGender={playerGender}
+          onSelectPlayerGender={handleSelectPlayerGender}
+          lang={lang}
+          onChangeLanguage={handleChangeLanguage}
           onStart={handleStartOrReset}
         />
       )}
@@ -974,6 +1397,9 @@ export default function App() {
       {hud.phase === 'paused' && (
         <ArcadePauseOverlay
           hud={hud}
+          playerPortrait={getPlayerPortrait(playerGender)}
+          lang={lang}
+          onChangeLanguage={handleChangeLanguage}
           onResume={handleTogglePause}
           onRestart={handleStartOrReset}
           onReturnToMenu={handleReturnToMenu}
@@ -983,6 +1409,9 @@ export default function App() {
       {hud.phase === 'upgrade' && (
         <ArcadeUpgradeOverlay
           hud={hud}
+          playerPortrait={getPlayerPortrait(playerGender)}
+          lang={lang}
+          onChangeLanguage={handleChangeLanguage}
           onPickUpgrade={handlePickUpgrade}
           onReturnToMenu={handleReturnToMenu}
         />
@@ -992,175 +1421,13 @@ export default function App() {
         <ArcadeGameOverOverlay
           hud={hud}
           highscores={highscores}
+          playerPortrait={getPlayerPortrait(playerGender)}
+          lang={lang}
+          onChangeLanguage={handleChangeLanguage}
           onSaveHighscore={handleSaveHighscore}
           onRestart={handleStartOrReset}
           onReturnToMenu={handleReturnToMenu}
         />
-      )}
-
-      {/* Tactile Bottom Cockpit Instrument Switchbank (spring-bounce toggle via [H]) */}
-      {showInGameHud && (
-        <div className="fixed bottom-2.5 left-1/2 z-30 -translate-x-1/2 max-w-[96vw]">
-          <div className="flex flex-col items-center">
-            <button
-              type="button"
-              onClick={() => setDockCollapsed((v) => !v)}
-              className={`console-tab-bounce flex items-center gap-1 border border-amber-400/45 bg-[#080e1d]/94 px-3 py-0.5 font-mono-tabular text-[10px] font-extrabold tracking-widest text-amber-300 hover:text-white whitespace-nowrap cursor-pointer ${
-                dockCollapsed ? 'mb-0 translate-y-0.5' : 'mb-1.5 translate-y-0'
-              }`}
-            >
-              <ChevronDown
-                className={`console-chevron h-3.5 w-3.5 ${
-                  dockCollapsed ? 'rotate-180' : 'rotate-0'
-                }`}
-              />
-              <span>{dockCollapsed ? 'KONSOLE [H]' : 'EINKLAPPEN [H]'}</span>
-            </button>
-
-            <div
-              aria-hidden={dockCollapsed}
-              className={dockCollapsed ? 'console-drawer-closed' : 'console-drawer-open'}
-            >
-              <div className="hud-visor-amber flex flex-wrap items-center justify-center gap-1.5 px-2.5 py-2 sm:flex-nowrap sm:gap-2 sm:px-3">
-                {/* First-Person Crane-Cab Cockpit / Chase Camera Rocker Switch */}
-                <button
-                  type="button"
-                  tabIndex={dockCollapsed ? -1 : 0}
-                  onClick={handleToggleCamera}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 font-mono-tabular text-[11px] font-extrabold tracking-wide whitespace-nowrap shrink-0 cursor-pointer ${
-                    cameraMode === 'cockpit'
-                      ? 'cockpit-switch-active-amber text-amber-200'
-                      : 'cockpit-switch text-slate-200'
-                  }`}
-                  title="Kamera wechseln: Verfolger / Cockpit [C]"
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>{cameraMode === 'cockpit' ? 'COCKPIT [C]' : 'VERFOLGER [C]'}</span>
-                </button>
-
-                {/* Hold-to-Look-Down through Crane Glass Floor */}
-                {cameraMode === 'cockpit' && (
-                  <button
-                    type="button"
-                    tabIndex={dockCollapsed ? -1 : 0}
-                    onPointerDown={() => {
-                      lookDownRef.current = true;
-                      setLookDownActive(true);
-                    }}
-                    onPointerUp={() => {
-                      lookDownRef.current = false;
-                      setLookDownActive(false);
-                    }}
-                    onPointerLeave={() => {
-                      lookDownRef.current = false;
-                      setLookDownActive(false);
-                    }}
-                    onPointerCancel={() => {
-                      lookDownRef.current = false;
-                      setLookDownActive(false);
-                    }}
-                    className={`flex items-center gap-1 px-2.5 py-1.5 font-mono-tabular text-[11px] font-extrabold tracking-wide whitespace-nowrap shrink-0 cursor-pointer ${
-                      lookDownActive
-                        ? 'cockpit-switch-active-emerald text-emerald-200'
-                        : 'cockpit-switch text-slate-200'
-                    }`}
-                    title="Gedrückt halten: senkrecht durch den Glasboden schauen [F]"
-                  >
-                    <span>BODENBLICK [F]</span>
-                  </button>
-                )}
-
-                {/* Touch Controls Rocker Switch */}
-                <button
-                  type="button"
-                  tabIndex={dockCollapsed ? -1 : 0}
-                  onClick={() => setShowTouch((v) => !v)}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 font-mono-tabular text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer ${
-                    showTouch
-                      ? 'cockpit-switch-active-amber text-amber-200'
-                      : 'cockpit-switch text-slate-200'
-                  }`}
-                  title="Touch-Steuerung ein-/ausblenden"
-                >
-                  <Gamepad2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">TOUCH</span>
-                </button>
-
-                {/* Background Music Rocker Switch */}
-                {musicState.ready && (
-                  <button
-                    type="button"
-                    tabIndex={dockCollapsed ? -1 : 0}
-                    onClick={handleToggleMusic}
-                    className={`flex items-center gap-1 px-2.5 py-1.5 font-mono-tabular text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer ${
-                      musicState.playing
-                        ? 'cockpit-switch-active-emerald text-emerald-200'
-                        : 'cockpit-switch text-slate-200'
-                    }`}
-                    title={musicState.enabled ? 'Musik ausschalten' : 'Musik einschalten'}
-                  >
-                    <Music className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">
-                      {musicState.enabled ? 'MUSIK AN' : 'MUSIK AUS'}
-                    </span>
-                  </button>
-                )}
-
-                {/* Audio Mute Switch */}
-                <button
-                  type="button"
-                  tabIndex={dockCollapsed ? -1 : 0}
-                  onClick={handleToggleMute}
-                  className="cockpit-switch flex h-8 w-8 items-center justify-center text-slate-200 hover:text-amber-300 shrink-0 cursor-pointer"
-                  aria-label={muted ? 'Ton einschalten' : 'Ton stummschalten'}
-                  title={muted ? 'Ton einschalten' : 'Ton stummschalten'}
-                >
-                  {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-                </button>
-
-                {/* Pause Switch */}
-                <button
-                  type="button"
-                  tabIndex={dockCollapsed ? -1 : 0}
-                  onClick={handleTogglePause}
-                  className={`flex h-8 w-8 items-center justify-center shrink-0 cursor-pointer ${
-                    hud.phase === 'paused'
-                      ? 'cockpit-switch-active-amber text-amber-200'
-                      : 'cockpit-switch text-slate-200 hover:text-amber-300'
-                  }`}
-                  aria-label="Pause"
-                  title="Pause [P / ESC]"
-                >
-                  <Pause className="h-3.5 w-3.5" />
-                </button>
-
-                {/* Restart Run Switch */}
-                <button
-                  type="button"
-                  tabIndex={dockCollapsed ? -1 : 0}
-                  onClick={handleStartOrReset}
-                  className="cockpit-switch flex h-8 w-8 items-center justify-center text-slate-200 hover:text-amber-300 shrink-0 cursor-pointer"
-                  aria-label="Neu starten"
-                  title="Neu starten [R]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
-
-                {/* Return to Main Menu Switch */}
-                <button
-                  type="button"
-                  tabIndex={dockCollapsed ? -1 : 0}
-                  onClick={handleReturnToMenu}
-                  className="cockpit-switch flex h-8 w-8 items-center justify-center text-slate-200 hover:text-amber-300 shrink-0 cursor-pointer"
-                  aria-label="Hauptmenü"
-                  title="Hauptmenü"
-                >
-                  <Home className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

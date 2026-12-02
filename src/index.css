@@ -289,3 +289,51 @@
   transition: transform 380ms cubic-bezier(0.34, 1.68, 0.64, 1);
 }
 
+/* Juicy bouncy spring entrance & exit for gameplay event banners */
+@keyframes arcade-banner-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-42px) scale(0.52);
+  }
+  42% {
+    opacity: 1;
+    transform: translateY(8px) scale(1.13);
+  }
+  66% {
+    opacity: 1;
+    transform: translateY(-4px) scale(0.95);
+  }
+  84% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes arcade-banner-out {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  32% {
+    opacity: 1;
+    transform: translateY(7px) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-46px) scale(0.54);
+  }
+}
+
+.arcade-banner-in {
+  animation: arcade-banner-in 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.arcade-banner-out {
+  animation: arcade-banner-out 360ms cubic-bezier(0.45, 0, 0.85, 0.4) forwards;
+  will-change: transform, opacity;
+}

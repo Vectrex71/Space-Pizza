@@ -116,39 +116,58 @@ export interface CourierRank {
   note: string;
 }
 
-export function getCourierRank(score: number, deliveries: number): CourierRank {
+export function getCourierRank(
+  score: number,
+  deliveries: number,
+  lang: 'de' | 'en' = 'de'
+): CourierRank {
   if (deliveries >= 18 || score >= 7500) {
     return {
-      title: 'GALAKTISCHER PIZZAGOTT',
+      title: lang === 'en' ? 'GALACTIC PIZZA GOD' : 'GALAKTISCHER PIZZAGOTT',
       badgeColor: '#e89f38',
-      note: 'Luigi hängt dein Foto neben den Holzofen!',
+      note:
+        lang === 'en'
+          ? 'Luigi hangs your photo right beside the wood-fired oven!'
+          : 'Luigi hängt dein Foto neben den Holzofen!',
     };
   }
   if (deliveries >= 12 || score >= 4500) {
     return {
-      title: 'VAKUUM-ASS',
+      title: lang === 'en' ? 'VACUUM ACE' : 'VAKUUM-ASS',
       badgeColor: '#38d9a9',
-      note: 'Schneller als der Sonnenwind, Käse noch blubbernd.',
+      note:
+        lang === 'en'
+          ? 'Faster than the solar wind, cheese still bubbling.'
+          : 'Schneller als der Sonnenwind, Käse noch blubbernd.',
     };
   }
   if (deliveries >= 7 || score >= 2400) {
     return {
-      title: 'TURBO-KURIER',
+      title: lang === 'en' ? 'TURBO COURIER' : 'TURBO-KURIER',
       badgeColor: '#5cc8ff',
-      note: 'Stabile Landungen und zufriedene Mond-Kunden.',
+      note:
+        lang === 'en'
+          ? 'Steady landings and happy lunar customers.'
+          : 'Stabile Landungen und zufriedene Mond-Kunden.',
     };
   }
   if (deliveries >= 3 || score >= 900) {
     return {
-      title: 'ORBIT-BOTE',
+      title: lang === 'en' ? 'ORBIT RUNNER' : 'ORBIT-BOTE',
       badgeColor: '#e8e0d2',
-      note: 'Solide Schicht — die Thermobox hat ihren Dienst getan.',
+      note:
+        lang === 'en'
+          ? 'Solid shift — the thermo-box did its job.'
+          : 'Solide Schicht — die Thermobox hat ihren Dienst getan.',
     };
   }
   return {
-    title: 'SCHWERELOS-AZUBI',
+    title: lang === 'en' ? 'ZERO-G ROOKIE' : 'SCHWERELOS-AZUBI',
     badgeColor: '#d94b38',
-    note: 'Nächstes Mal früher abbremsen und die Bremsdüsen nutzen!',
+    note:
+      lang === 'en'
+        ? 'Brake earlier next time and use your thrusters!'
+        : 'Nächstes Mal früher abbremsen und die Bremsdüsen nutzen!',
   };
 }
 
@@ -158,8 +177,54 @@ export function getLuigiVerdict(
   coldPizzas: number,
   crashes: number,
   policeWarnings = 0,
-  policeFines = 0
+  policeFines = 0,
+  lang: 'de' | 'en' = 'de'
 ): { headline: string; quote: string } {
+  if (lang === 'en') {
+    if (cause === 'fired') {
+      if (policeWarnings >= 3) {
+        return {
+          headline: 'LICENSE REVOKED & FIRED!',
+          quote: `"${policeWarnings} warnings (${policeFines} Cr fines) — your flight license is gone!"`,
+        };
+      }
+      if (deliveries >= 10) {
+        return {
+          headline: 'FIRED! 0 STARS',
+          quote: `"${coldPizzas} cold pizzas — Space-Yelp tore us apart!"`,
+        };
+      }
+      return {
+        headline: 'LUIGI FIRED YOU!',
+        quote: `"${coldPizzas} ice-cold pizzas — hand over the keys!"`,
+      };
+    }
+
+    if (cause === 'stranded_no_fuel') {
+      return {
+        headline: 'STRANDED — OUT OF TIPS!',
+        quote: '"Dry tank and not enough tips (80 Cr) for my tanker truck — end of the line!"',
+      };
+    }
+
+    if (deliveries >= 10) {
+      return {
+        headline: 'COMPANY FLEET WRECKED!',
+        quote: `"${deliveries} deliveries, but all ${crashes} shuttles are scrap!"`,
+      };
+    }
+    if (deliveries >= 4) {
+      return {
+        headline: 'ALL SHUTTLES WRECKED!',
+        quote: `"${crashes} shuttles trashed — my insurance is furious!"`,
+      };
+    }
+    return {
+      headline: 'ORBITAL TOTAL LOSS!',
+      quote: '"All 3 shuttles wrecked — Mamma Mia!"',
+    };
+  }
+
   if (cause === 'fired') {
     if (policeWarnings >= 3) {
       return {
@@ -176,6 +241,13 @@ export function getLuigiVerdict(
     return {
       headline: 'LUIGI HAT DICH GEFEUERT!',
       quote: `„${coldPizzas} eiskalte Pizzen — Schlüssel abgeben!“`,
+    };
+  }
+
+  if (cause === 'stranded_no_fuel') {
+    return {
+      headline: 'LIEGENGEBLIEBEN — PLEITE!',
+      quote: '„Kein Tropfen Sprit und keine 80 Cr Trinkgeld für meinen Tankwagen — Endstation!“',
     };
   }
 

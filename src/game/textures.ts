@@ -113,12 +113,12 @@ export function createPadDeckTexture(
     }
     ctx.restore();
 
-    // Crisp BASE · VESUVIO callout beneath the glowing pizza emblem
+    // Crisp BASE callout beneath the glowing pizza emblem
     ctx.fillStyle = PALETTE_HEX.ceramicCream;
-    ctx.font = 'bold 42px "Oxanium", monospace';
+    ctx.font = 'bold 52px "Oxanium", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('BASE · VESUVIO', cx, cy + 98);
+    ctx.fillText('BASE', cx, cy + 98);
   } else if (isFuelStation) {
     // Bold yellow-and-red fuel station deck markings so Tankstelle stands out instantly
     drawOctagon(226);

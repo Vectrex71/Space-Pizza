@@ -1,4 +1,7 @@
+import { pickRandomCustomerPortraits } from './portraits';
 import type {
+  GoodieKind,
+  GoodieState,
   MeteorState,
   ObstacleState,
   PizzaOrder,
@@ -20,7 +23,7 @@ export const PLATFORMS: PlatformDef[] = [
   {
     id: 1,
     code: 'BASE',
-    name: 'Pizzeria Vesuvio',
+    name: 'Pizzeria',
     x: 0,
     y: 4,
     z: 28,
@@ -252,6 +255,39 @@ export function createInitialPolice(): PoliceState {
   };
 }
 
+export const GOODIE_SPAWN_SPOTS: ReadonlyArray<{ x: number; y: number; z: number }> = [
+  { x: -13, y: 12.5, z: 24 },
+  { x: 14, y: 12.0, z: 23 },
+  { x: -12, y: 16.0, z: 4 },
+  { x: 15, y: 17.5, z: 3 },
+  { x: -7, y: 20.5, z: -13 },
+  { x: 13, y: 22.0, z: -14 },
+  { x: 2, y: 25.0, z: -25 },
+  { x: -24, y: 18.5, z: -8 },
+  { x: 25, y: 18.0, z: -6 },
+  { x: 0, y: 15.0, z: 12 },
+];
+
+export function createInitialGoodies(): GoodieState[] {
+  const kinds: GoodieKind[] = ['tip', 'fuel', 'time', 'repair'];
+  const startSpotIndices = [0, 3, 5, 8];
+  return kinds.map((kind, i) => {
+    const spot = GOODIE_SPAWN_SPOTS[startSpotIndices[i]];
+    return {
+      id: `goodie-${i + 1}`,
+      kind,
+      x: spot.x,
+      y: spot.y,
+      z: spot.z,
+      baseY: spot.y,
+      active: true,
+      respawnTimer: 0,
+      bobPhase: i * 1.6,
+      rotY: i * 0.9,
+    };
+  });
+}
+
 export function createInitialObstacles(): ObstacleState[] {
   return [
     // Patrolling cargo drones across flight corridors
@@ -452,24 +488,40 @@ export function createPizzaOrder(
   deliveries = 0,
   thermoBoxLevel = 0,
   alreadyLoadedOnStart = false,
-  platformsList: PlatformDef[] = PLATFORMS
+  platformsList: PlatformDef[] = PLATFORMS,
+  excludeTargetPadIds: number[] = []
 ): PizzaOrder {
   const baseName = PIZZA_MENU[(orderNumber - 1) % PIZZA_MENU.length];
   const thermoMult = 1 + thermoBoxLevel * 0.2;
+  const excludedTargets = new Set<number>(excludeTargetPadIds);
 
-  // Order 1 starts loaded at Pizzeria Vesuvio (BASE) to nearby platform P1
+  // Exclude dedicated Tankstelle & Garage from pizza pickup & delivery pools
+  const servicePads = platformsList.filter((p) => !p.isFuelStation && !p.isGarage);
+  const customerPads = servicePads.filter((p) => !p.isPizzeria);
+
+  // Order 1 starts loaded at BASE to nearby platform P1; respawned loaded orders avoid repeating the previous target
   if (alreadyLoadedOnStart) {
     const pickup = getPlatformById(1, platformsList);
-    const target = getPlatformById(7, platformsList);
+    let target = getPlatformById(7, platformsList);
+    if (orderNumber > 1 && excludedTargets.size > 0) {
+      const freshPool = customerPads.filter((p) => !excludedTargets.has(p.id));
+      if (freshPool.length > 0) {
+        freshPool.sort((a, b) => distanceBetweenPads(pickup, a) - distanceBetweenPads(pickup, b));
+        const nearPool = freshPool.slice(0, Math.min(3, freshPool.length));
+        target = nearPool[Math.floor(Math.random() * nearPool.length)];
+      }
+    }
     const dist = distanceBetweenPads(pickup, target);
     const climb = Math.max(0, target.y - pickup.y);
     const timeLimit = Math.round((14 + dist * 0.56 + climb * 0.45) * thermoMult);
+    const [firstCustomerPortrait] = pickRandomCustomerPortraits(1);
     return {
       orderNumber,
       pizzaName: baseName,
       pickupPadId: 1,
       targetPadId: target.id,
       targetPadIds: [target.id],
+      customerPortraits: { [target.id]: firstCustomerPortrait },
       isVipDouble: false,
       isFragile: false,
       fragileIntact: true,
@@ -494,9 +546,6 @@ export function createPizzaOrder(
       ? 'Familien-Calzone (Fragil)'
       : baseName;
 
-  // Exclude dedicated Tankstelle & Garage from pizza pickup & delivery pools
-  const servicePads = platformsList.filter((p) => !p.isFuelStation && !p.isGarage);
-
   // Choose pickup pad
   let pickupPadId = 1;
   let phase: 'pickup' | 'deliver' = 'pickup';
@@ -513,7 +562,13 @@ export function createPizzaOrder(
   }
 
   const pickup = getPlatformById(pickupPadId, platformsList);
-  const targetCandidates = servicePads.filter((p) => p.id !== pickupPadId);
+  // Never deliver to the pickup pad or any platform that was just delivered to in the previous order
+  let targetCandidates = customerPads.filter(
+    (p) => p.id !== pickupPadId && !excludedTargets.has(p.id)
+  );
+  if (targetCandidates.length === 0) {
+    targetCandidates = customerPads.filter((p) => p.id !== pickupPadId);
+  }
   targetCandidates.sort((a, b) => {
     const da = distanceBetweenPads(pickup, a);
     const db = distanceBetweenPads(pickup, b);
@@ -547,12 +602,19 @@ export function createPizzaOrder(
     (isVipDouble ? 360 : 230) + totalDist * 4.8 + difficulty * 190
   );
 
+  const pickedPortraits = pickRandomCustomerPortraits(targetPadIds.length);
+  const customerPortraits: Record<number, string> = {};
+  targetPadIds.forEach((padId, idx) => {
+    customerPortraits[padId] = pickedPortraits[idx] ?? '/Kunde01.jpg';
+  });
+
   return {
     orderNumber,
     pizzaName,
     pickupPadId,
     targetPadId: targetPadIds[0],
     targetPadIds,
+    customerPortraits,
     isVipDouble: targetPadIds.length > 1,
     isFragile,
     fragileIntact: true,
