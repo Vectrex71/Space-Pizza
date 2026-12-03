@@ -4,7 +4,7 @@
 1. All `/highscores/{scoreId}` documents are strictly append-only and immutable (`update` and `delete` are permanently denied).
 2. Document IDs must pass `isValidId(scoreId)` (`^[a-zA-Z0-9_\-]+$`, max 128 chars) to prevent ID poisoning.
 3. Incoming payloads must contain strictly the exact 6 required keys (`initials`, `score`, `deliveries`, `shiftShort`, `rankTitle`, `createdAt`) — zero ghost/shadow fields permitted.
-4. `initials` must match `^[A-Z0-9]{3}$` (exact length 3).
+4. `initials` must match `^[A-Z0-9]{1,8}$` (length 1 to 8).
 5. `score` must be an integer in `[1, 250000]` and `deliveries` must be an integer in `[0, 500]`.
 6. `shiftShort` (`1..24` chars) and `rankTitle` (`1..40` chars) are strictly length-bounded strings.
 7. `createdAt` must equal `request.time` (server timestamp enforcement).
@@ -13,8 +13,8 @@
 
 ## Dirty Dozen Attack Payloads (Must Return PERMISSION_DENIED)
 1. **Ghost/Shadow Field Injection**: Valid payload + `isAdmin: true`.
-2. **Invalid Initials Length**: `initials: "LONGNAME"` (exceeds 3 chars).
-3. **Invalid Initials Characters**: `initials: "<$>"` (fails `^[A-Z0-9]{3}$`).
+2. **Invalid Initials Length**: `initials: "WAYTOOLONGNAME"` (exceeds 8 chars) or `""` (empty).
+3. **Invalid Initials Characters**: `initials: "<$>"` (fails `^[A-Z0-9]{1,8}$`).
 4. **Negative / Zero Score**: `score: 0` or `score: -500`.
 5. **Unbounded Score Overflow**: `score: 999999999` (exceeds `250000`).
 6. **Float / String Score Poisoning**: `score: "9999"` or `score: 123.45`.

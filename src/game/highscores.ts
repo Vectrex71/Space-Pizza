@@ -76,11 +76,11 @@ const DEFAULT_HIGHSCORES: HighscoreEntry[] = [
 ];
 
 function sanitizeInitials(raw: string): string {
-  return raw
+  const cleaned = raw
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
-    .padEnd(3, 'A')
-    .slice(0, 3);
+    .slice(0, 8);
+  return cleaned.length > 0 ? cleaned : 'PILOT';
 }
 
 function sanitizeBoundString(raw: string, maxLen: number, fallback: string): string {

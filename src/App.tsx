@@ -573,6 +573,16 @@ function SpacePizzaDesktopGame({
   // Keyboard bindings
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
       if (e.repeat && (e.code === 'KeyC' || e.code === 'KeyP' || e.code === 'Escape')) {
         return;
       }

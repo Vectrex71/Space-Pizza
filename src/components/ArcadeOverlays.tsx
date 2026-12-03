@@ -199,7 +199,7 @@ export function ArcadeTop100Modal({
                       >
                         #{idx + 1}
                       </span>
-                      <span className="w-11 shrink-0 font-black tracking-[0.2em] text-white">
+                      <span className="w-24 shrink-0 font-black tracking-[0.14em] text-white">
                         {entry.initials}
                       </span>
                       <span className="truncate text-[11px] text-slate-400">
@@ -264,7 +264,7 @@ export function ArcadeTitleOverlay({
           />
 
           {/* Classic Top-Right Arcade Cabinet Highscore Bezel */}
-          <div className="arcade-frame arcade-scanlines hud-corners hidden w-68 overflow-hidden sm:block">
+          <div className="arcade-frame arcade-scanlines hud-corners hidden w-76 overflow-hidden sm:block">
             <div className="arcade-hazard-amber h-2 w-full" />
             <div className="p-3">
               <div className="flex items-center justify-between border-b-2 border-amber-400/35 pb-1.5">
@@ -280,25 +280,25 @@ export function ArcadeTitleOverlay({
                 {highscores.map((entry, idx) => (
                   <div
                     key={entry.id}
-                    className={`flex items-center justify-between px-2 py-1 font-mono-tabular text-xs ${
+                    className={`flex items-center justify-between gap-2 px-2 py-1 font-mono-tabular text-xs ${
                       idx === 0
                         ? 'bg-amber-500/20 border-l-2 border-amber-400'
                         : 'bg-slate-900/60'
                     }`}
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <span
-                        className={`w-5 font-extrabold ${
+                        className={`w-5 shrink-0 font-extrabold ${
                           idx === 0 ? 'led-amber' : 'text-slate-400'
                         }`}
                       >
                         #{idx + 1}
                       </span>
-                      <span className="font-extrabold tracking-[0.2em] text-white">
+                      <span className="truncate font-extrabold tracking-[0.14em] text-white">
                         {entry.initials}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       <span className="text-[10px] text-slate-400">{entry.deliveries}P</span>
                       <span className="font-extrabold text-amber-300">
                         {String(entry.score).padStart(5, '0')}
@@ -678,70 +678,96 @@ export function ArcadeGameOverOverlay({
     lang
   );
 
-  const [letters, setLetters] = useState<[number, number, number]>([0, 0, 0]);
+  const [nameInput, setNameInput] = useState<string>('');
   const [activeSlot, setActiveSlot] = useState(0);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [showTop100, setShowTop100] = useState(false);
 
-  const initialsStr = `${ALPHABET[letters[0]]}${ALPHABET[letters[1]]}${ALPHABET[letters[2]]}`;
+  const sanitizeName = (raw: string) =>
+    raw
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 8);
+
+  const cleanName = sanitizeName(nameInput);
+
+  const handleNameChange = (raw: string) => {
+    const cleaned = sanitizeName(raw);
+    setNameInput(cleaned);
+    setActiveSlot(Math.min(7, cleaned.length));
+  };
 
   const cycleSlot = (slot: number, delta: number) => {
-    setLetters((prev) => {
-      const next: [number, number, number] = [...prev];
-      next[slot] = (next[slot] + delta + ALPHABET.length) % ALPHABET.length;
-      return next;
+    setNameInput((prev) => {
+      const chars = sanitizeName(prev).split('');
+      while (chars.length <= slot) {
+        chars.push('A');
+      }
+      const curIdx = ALPHABET.indexOf(chars[slot] ?? 'A');
+      const nextIdx = ((curIdx < 0 ? 0 : curIdx) + delta + ALPHABET.length) % ALPHABET.length;
+      chars[slot] = ALPHABET[nextIdx];
+      return chars.join('').slice(0, 8);
     });
     setActiveSlot(slot);
   };
 
   const commitScore = () => {
-    if (savedId || !qualifies) return;
-    const id = onSaveHighscore(initialsStr, rank.title);
+    if (savedId || !qualifies || cleanName.length === 0) return;
+    const id = onSaveHighscore(cleanName, rank.title);
     setSavedId(id);
   };
 
-  // Classic C64 keyboard entry for the 3-letter arcade initials
+  // Support both direct keyboard typing anywhere on Game Over and arcade slot navigation
   useEffect(() => {
     if (!qualifies || savedId || showTop100) return;
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
+
       if (e.code === 'ArrowUp') {
         e.preventDefault();
         cycleSlot(activeSlot, 1);
       } else if (e.code === 'ArrowDown') {
         e.preventDefault();
         cycleSlot(activeSlot, -1);
-      } else if (e.code === 'ArrowLeft') {
+      } else if (!inInput && e.code === 'ArrowLeft') {
         e.preventDefault();
         setActiveSlot((s) => Math.max(0, s - 1));
-      } else if (e.code === 'ArrowRight') {
+      } else if (!inInput && e.code === 'ArrowRight') {
         e.preventDefault();
-        setActiveSlot((s) => Math.min(2, s + 1));
-      } else if (e.code === 'Backspace') {
+        setActiveSlot((s) => Math.min(7, s + 1));
+      } else if (!inInput && e.code === 'Backspace') {
         e.preventDefault();
-        setActiveSlot((s) => Math.max(0, s - 1));
+        setNameInput((prev) => {
+          const next = prev.slice(0, -1);
+          setActiveSlot(Math.min(7, next.length));
+          return next;
+        });
       } else if (e.code === 'Enter') {
         e.preventDefault();
         e.stopPropagation();
-        const id = onSaveHighscore(initialsStr, rank.title);
-        setSavedId(id);
-      } else if (e.key.length === 1) {
+        if (cleanName.length > 0) {
+          const id = onSaveHighscore(cleanName, rank.title);
+          setSavedId(id);
+        }
+      } else if (!inInput && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const ch = e.key.toUpperCase();
-        const idx = ALPHABET.indexOf(ch);
-        if (idx >= 0) {
+        if (ALPHABET.includes(ch)) {
           e.preventDefault();
           e.stopPropagation();
-          setLetters((prev) => {
-            const next: [number, number, number] = [...prev];
-            next[activeSlot] = idx;
+          setNameInput((prev) => {
+            const cleaned = sanitizeName(prev);
+            if (cleaned.length >= 8) return cleaned;
+            const next = cleaned + ch;
+            setActiveSlot(Math.min(7, next.length));
             return next;
           });
-          setActiveSlot((s) => Math.min(2, s + 1));
         }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [activeSlot, initialsStr, onSaveHighscore, qualifies, rank.title, savedId, showTop100]);
+  }, [activeSlot, cleanName, onSaveHighscore, qualifies, rank.title, savedId, showTop100]);
 
   const isPoliceFired = hud.policeWarnings >= hud.maxPoliceWarnings;
   const isNoFuel = hud.gameOverCause === 'stranded_no_fuel';
@@ -908,8 +934,14 @@ export function ArcadeGameOverOverlay({
           <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col justify-between gap-3">
               {qualifies && !savedId ? (
-                <div className="border-2 border-amber-400/75 bg-[#101930] p-3.5">
-                  <div className="flex items-center justify-between">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    commitScore();
+                  }}
+                  className="border-2 border-amber-400/75 bg-[#101930] p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-display text-sm font-black tracking-wider text-amber-300">
                       {qualifiesTop5 ? t.newTop5 : t.newTop100}
                     </span>
@@ -918,48 +950,78 @@ export function ArcadeGameOverOverlay({
                     </span>
                   </div>
 
-                  <div className="mt-3 flex items-center justify-center gap-3">
-                    {[0, 1, 2].map((slot) => (
-                      <div key={slot} className="flex flex-col items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => cycleSlot(slot, 1)}
-                          className="cockpit-switch flex h-7 w-11 items-center justify-center text-slate-200 hover:text-amber-300 cursor-pointer"
-                          aria-label={t.letterUpAria(slot + 1)}
-                        >
-                          <ChevronUp className="h-4 w-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveSlot(slot)}
-                          className={`font-mono-tabular flex h-12 w-11 items-center justify-center border-2 text-2xl font-black cursor-pointer ${
-                            activeSlot === slot
-                              ? 'border-amber-400 bg-amber-500/20 led-amber'
-                              : 'border-slate-600 bg-[#080d1a] text-white'
-                          }`}
-                        >
-                          {ALPHABET[letters[slot]]}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => cycleSlot(slot, -1)}
-                          className="cockpit-switch flex h-7 w-11 items-center justify-center text-slate-200 hover:text-amber-300 cursor-pointer"
-                          aria-label={t.letterDownAria(slot + 1)}
-                        >
-                          <ChevronDown className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
+                  {/* Direct Keyboard Input Field (auto-focused, max 8 uppercase alphanumeric chars) */}
+                  <div className="mt-2.5 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={cleanName}
+                      onChange={(e) => handleNameChange(e.target.value)}
+                      maxLength={8}
+                      autoFocus
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={t.namePlaceholder}
+                      aria-label={t.initialsLabel}
+                      className="font-mono-tabular min-w-0 flex-1 border-2 border-amber-400/80 bg-[#060b16] px-2.5 py-1.5 text-center text-base font-black tracking-[0.22em] text-amber-200 placeholder:tracking-wider placeholder:text-slate-600 focus:border-amber-300 focus:outline-none"
+                    />
+                    <span className="font-mono-tabular w-9 text-right text-[11px] font-extrabold text-slate-400">
+                      {cleanName.length}/8
+                    </span>
+                  </div>
+
+                  {/* 8 Tactile Arcade LED Slots + Active Slot Up/Down Wheel */}
+                  <div className="mt-2.5 grid grid-cols-8 gap-1">
+                    {Array.from({ length: 8 }, (_, slot) => {
+                      const ch = cleanName[slot] ?? '';
+                      const isSelected = activeSlot === slot;
+                      return (
+                        <div key={slot} className="flex flex-col items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => cycleSlot(slot, 1)}
+                            className="cockpit-switch flex h-5 w-full items-center justify-center text-slate-300 hover:text-amber-300 cursor-pointer"
+                            aria-label={t.letterUpAria(slot + 1)}
+                          >
+                            <ChevronUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveSlot(slot)}
+                            className={`font-mono-tabular flex h-8 w-full items-center justify-center border text-sm font-black cursor-pointer ${
+                              isSelected
+                                ? 'border-amber-400 bg-amber-500/20 led-amber'
+                                : ch
+                                  ? 'border-slate-500 bg-[#080d1a] text-white'
+                                  : 'border-slate-700/80 bg-[#060a14] text-slate-600'
+                            }`}
+                          >
+                            {ch || '_'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => cycleSlot(slot, -1)}
+                            className="cockpit-switch flex h-5 w-full items-center justify-center text-slate-300 hover:text-amber-300 cursor-pointer"
+                            aria-label={t.letterDownAria(slot + 1)}
+                          >
+                            <ChevronDown className="h-3 w-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   <button
-                    type="button"
-                    onClick={commitScore}
-                    className="arcade-btn-primary font-display mt-3 w-full py-2 text-sm font-black tracking-wider text-slate-950 cursor-pointer"
+                    type="submit"
+                    disabled={cleanName.length === 0}
+                    className={`font-display mt-3 w-full py-2 text-sm font-black tracking-wider ${
+                      cleanName.length > 0
+                        ? 'arcade-btn-primary text-slate-950 cursor-pointer'
+                        : 'border border-slate-700 bg-slate-800/70 text-slate-500 cursor-not-allowed'
+                    }`}
                   >
-                    {t.submitScore(initialsStr)}
+                    {t.submitScore(cleanName || '---')}
                   </button>
-                </div>
+                </form>
               ) : (
                 savedId && (
                   <div className="border-2 border-emerald-400/60 bg-emerald-950/30 px-3.5 py-2.5 text-center font-display text-xs font-black tracking-wider text-emerald-300">
@@ -1032,7 +1094,7 @@ export function ArcadeGameOverOverlay({
                         >
                           #{idx + 1}
                         </span>
-                        <span className="font-black tracking-[0.2em] text-white">
+                        <span className="truncate font-black tracking-[0.14em] text-white">
                           {entry.initials}
                         </span>
                         <span className="hidden text-[10px] text-slate-400 sm:inline">

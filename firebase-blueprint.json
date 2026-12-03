@@ -7,10 +7,10 @@
       "properties": {
         "initials": {
           "type": "string",
-          "description": "3-character uppercase alphanumeric arcade initials.",
-          "minLength": 3,
-          "maxLength": 3,
-          "pattern": "^[A-Z0-9]{3}$"
+          "description": "1 to 8 character uppercase alphanumeric arcade player name.",
+          "minLength": 1,
+          "maxLength": 8,
+          "pattern": "^[A-Z0-9]{1,8}$"
         },
         "score": {
           "type": "integer",

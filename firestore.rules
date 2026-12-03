@@ -21,8 +21,9 @@ service cloud.firestore {
       return data.keys().hasAll(['initials', 'score', 'deliveries', 'shiftShort', 'rankTitle', 'createdAt'])
         && data.keys().hasOnly(['initials', 'score', 'deliveries', 'shiftShort', 'rankTitle', 'createdAt'])
         && data.initials is string
-        && data.initials.size() == 3
-        && data.initials.matches('^[A-Z0-9]{3}$')
+        && data.initials.size() >= 1
+        && data.initials.size() <= 8
+        && data.initials.matches('^[A-Z0-9]{1,8}$')
         && data.score is int
         && data.score >= 1
         && data.score <= 250000
