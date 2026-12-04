@@ -37,6 +37,7 @@ import { PORTRAITS, type PlayerGender } from '../game/portraits';
 import type { UpgradeOption } from '../game/shifts';
 import type { HudSnapshot, PlatformDef } from '../game/types';
 import { LanguageFlagToggle } from './LanguageToggle';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
@@ -229,9 +230,6 @@ export function ArcadeTop100Modal({
 }
 
 export function ArcadeTitleOverlay({
-  hud,
-  pickupPad,
-  deliveryPad,
   highscores,
   playerGender,
   onSelectPlayerGender,
@@ -255,13 +253,16 @@ export function ArcadeTitleOverlay({
           />
         </div>
 
-        {/* Top-Right Column: Instant DE/EN Flag Switch + Hall of Fame Bezel */}
+        {/* Top-Right Column: PWA Install + Instant DE/EN Flag Switch + Hall of Fame Bezel */}
         <div className="flex flex-col items-end gap-2 self-end sm:self-auto">
-          <LanguageFlagToggle
-            lang={lang}
-            onChange={onChangeLanguage}
-            variant="dual"
-          />
+          <div className="flex items-center gap-2">
+            <PWAInstallButton lang={lang} />
+            <LanguageFlagToggle
+              lang={lang}
+              onChange={onChangeLanguage}
+              variant="dual"
+            />
+          </div>
 
           {/* Classic Top-Right Arcade Cabinet Highscore Bezel */}
           <div className="arcade-frame arcade-scanlines hud-corners hidden w-76 overflow-hidden sm:block">
@@ -322,54 +323,68 @@ export function ArcadeTitleOverlay({
 
       {showTop100 && <ArcadeTop100Modal lang={lang} onClose={() => setShowTop100(false)} />}
 
-      {/* BOTTOM ARCADE START ZONE: Courier Picker + Pure floating Play Button + Slim Key Strip */}
+      {/* BOTTOM ARCADE START ZONE: Centered Courier Picker + Play CTA + Slim Key Strip */}
       <div className="mx-auto flex w-full max-w-4xl flex-col items-center gap-3 pb-1">
-        <div className="flex flex-wrap items-center justify-center gap-3">
-          {/* Compact Courier Selector (PlayerM / PlayerF) */}
-          <div className="flex items-center gap-1.5 border border-white/15 bg-[#060b16]/88 px-2 py-1">
-            <span className="font-mono-tabular px-1 text-[10px] font-extrabold tracking-widest text-slate-300">
-              {t.courierLabel}
-            </span>
+        {/* Enlarged Courier Selector (PlayerM / PlayerF) centered directly above Play button */}
+        <div className="flex flex-col items-center border border-amber-400/35 bg-[#060b16]/92 px-2.5 py-2 shadow-[0_6px_22px_rgba(0,0,0,0.65)]">
+          <span className="font-mono-tabular mb-1.5 text-[10px] font-extrabold tracking-[0.2em] text-amber-300/90">
+            {t.courierLabel}
+          </span>
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => onSelectPlayerGender('m')}
-              className={`relative h-10 w-10 overflow-hidden border-2 transition-transform cursor-pointer ${
+              className={`relative h-20 w-20 overflow-hidden border-2 transition-all cursor-pointer lg:h-24 lg:w-24 ${
                 playerGender === 'm'
-                  ? 'scale-105 border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.55)]'
+                  ? 'scale-[1.03] border-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.6)]'
                   : 'border-slate-700 opacity-60 hover:opacity-100'
               }`}
               aria-label={t.courierMaleAria}
+              aria-pressed={playerGender === 'm'}
               title={t.courierMaleTitle}
             >
               <img
                 src={PORTRAITS.playerM}
                 alt={t.courierMaleTitle}
-                className="h-full w-full object-cover"
+                className="h-full w-full scale-[1.08] object-cover"
               />
+              <span
+                className={`font-mono-tabular absolute right-1 bottom-1 px-1.5 py-0.5 text-[11px] font-black leading-none ${
+                  playerGender === 'm'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-[#060b16]/90 text-slate-200'
+                }`}
+              >
+                ♂
+              </span>
             </button>
             <button
               type="button"
               onClick={() => onSelectPlayerGender('f')}
-              className={`relative h-10 w-10 overflow-hidden border-2 transition-transform cursor-pointer ${
+              className={`relative h-20 w-20 overflow-hidden border-2 transition-all cursor-pointer lg:h-24 lg:w-24 ${
                 playerGender === 'f'
-                  ? 'scale-105 border-amber-400 shadow-[0_0_12px_rgba(251,191,36,0.55)]'
+                  ? 'scale-[1.03] border-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.6)]'
                   : 'border-slate-700 opacity-60 hover:opacity-100'
               }`}
               aria-label={t.courierFemaleAria}
+              aria-pressed={playerGender === 'f'}
               title={t.courierFemaleTitle}
             >
               <img
                 src={PORTRAITS.playerF}
                 alt={t.courierFemaleTitle}
-                className="h-full w-full object-cover"
+                className="h-full w-full scale-[1.08] object-cover"
               />
+              <span
+                className={`font-mono-tabular absolute right-1 bottom-1 px-1.5 py-0.5 text-[11px] font-black leading-none ${
+                  playerGender === 'f'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-[#060b16]/90 text-slate-200'
+                }`}
+              >
+                ♀
+              </span>
             </button>
-          </div>
-
-          <div className="arcade-skew border-2 border-emerald-400/70 bg-[#071512]/90 px-4 py-1 shadow-[0_3px_0_#020617]">
-            <span className="arcade-unskew block font-mono-tabular text-xs font-extrabold tracking-wider text-emerald-300">
-              {t.orderOnePrefix}: {pickupPad.code} → {deliveryPad.code} · {hud.order.timeLimit}s
-            </span>
           </div>
         </div>
 

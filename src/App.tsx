@@ -20,6 +20,7 @@ import {
   ArcadeUpgradeOverlay,
 } from './components/ArcadeOverlays';
 import { LanguageFlagToggle } from './components/LanguageToggle';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { RetroAudioEngine } from './game/audio';
 import {
   fetchGlobalHighscores,
@@ -305,8 +306,9 @@ function MobileBlockedScreen({
             </span>
           </div>
           <div className="p-5 text-center sm:p-6">
-            <div className="mb-3.5 flex justify-center">
+            <div className="mb-3.5 flex flex-wrap items-center justify-center gap-2">
               <LanguageFlagToggle lang={lang} onChange={onChangeLanguage} variant="dual" />
+              <PWAInstallButton lang={lang} />
             </div>
             <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center border border-amber-400/50 bg-amber-500/12 text-amber-300">
               <Monitor className="h-6 w-6" />
@@ -371,6 +373,7 @@ export default function App() {
 
   return (
     <>
+      <OfflineIndicator lang={lang} />
       {isMobileBlocked ? (
         <MobileBlockedScreen lang={lang} onChangeLanguage={handleChangeLanguage} />
       ) : (

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="bgGlow" cx="52%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.34" />
+      <stop offset="60%" stop-color="#0d1528" stop-opacity="0.15" />
+      <stop offset="100%" stop-color="#090c14" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="flame" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="55%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#ea580c" />
+    </linearGradient>
+    <linearGradient id="crust" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f5c07a" />
+      <stop offset="100%" stop-color="#c26b2a" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#090c14" />
+  <rect width="64" height="64" rx="14" fill="url(#bgGlow)" />
+  <!-- Exhaust flame -->
+  <polygon points="31,37 15,53 26,41 21,49 34,39" fill="url(#flame)" />
+  <!-- Pizza slice -->
+  <polygon points="19,17 34,20 18,39" fill="#facc15" stroke="#b45309" stroke-width="1" stroke-linejoin="round" />
+  <polygon points="18.5,14.5 35,17.8 34,21.2 19,18" fill="url(#crust)" />
+  <circle cx="23.5" cy="23" r="2.2" fill="#dc2626" />
+  <circle cx="27.5" cy="26.5" r="2" fill="#dc2626" />
+  <circle cx="21.5" cy="30.5" r="2" fill="#dc2626" />
+  <!-- Orange booster nose -->
+  <polygon points="50,14 45,27 37,22" fill="#f97316" />
+  <polygon points="50,14 48,30 43,26" fill="#ea580c" />
+  <!-- Space Pizza Shuttle -->
+  <polygon points="46,19 36,41 26,31" fill="#e2e8f0" />
+  <polygon points="46,19 39,34 33,28" fill="#f8fafc" />
+  <polygon points="27,30 22,30 28,36" fill="#f97316" />
+  <polygon points="36,40 36,45 31,39" fill="#ea580c" />
+  <!-- Blue cockpit -->
+  <polygon points="43,21 38,26 35,23 40,18" fill="#2563eb" />
+  <polygon points="42,21 38.5,24.5 36.5,22.5 40,19" fill="#38bdf8" />
+  <!-- Stars -->
+  <circle cx="38" cy="14" r="1.2" fill="#fde047" />
+  <circle cx="49" cy="31" r="1.1" fill="#fef08a" />
+  <circle cx="15" cy="44" r="1" fill="#fbbf24" />
+</svg>

@@ -324,6 +324,14 @@ export const UI_COPY = {
     resumeCta: 'WEITER [ESC / P]',
     restartCta: 'NEU STARTEN [R]',
     mainMenuCta: 'HAUPTMENÜ',
+    // PWA install & offline
+    pwaInstallBtn: 'APP INSTALLIEREN',
+    pwaInstallTitle: 'Space Pizza als App installieren',
+    pwaInstallIosBtn: 'ALS APP SPEICHERN',
+    pwaIosTitle: 'ALS APP INSTALLIEREN (iOS)',
+    pwaIosStep1: 'Tippe in der Safari-Leiste auf das Teilen-Symbol.',
+    pwaIosStep2: 'Scrolle nach unten und tippe auf „Zum Home-Bildschirm“.',
+    pwaOfflineBanner: 'OFFLINE-MODUS · LOKALE DATEN AKTIV',
   },
   en: {
     webglTitle: '3D View Interrupted',
@@ -441,5 +449,13 @@ export const UI_COPY = {
     resumeCta: 'RESUME [ESC / P]',
     restartCta: 'RESTART [R]',
     mainMenuCta: 'MAIN MENU',
+    // PWA install & offline
+    pwaInstallBtn: 'INSTALL APP',
+    pwaInstallTitle: 'Install Space Pizza as an App',
+    pwaInstallIosBtn: 'INSTALL ON iOS',
+    pwaIosTitle: 'INSTALL ON iPHONE / iPAD',
+    pwaIosStep1: 'Tap the Share button in the Safari toolbar.',
+    pwaIosStep2: 'Scroll down and tap "Add to Home Screen".',
+    pwaOfflineBanner: 'OFFLINE MODE · CACHED DATA ACTIVE',
   },
 } as const;
