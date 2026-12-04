@@ -115,6 +115,7 @@ export class SpacePizzaScene3D {
   private readonly mats: SharedMaterials;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly keyLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
   private readonly fog: THREE.FogExp2;
   private skyUniforms!: {
     uZenith: { value: THREE.Color };
@@ -153,6 +154,9 @@ export class SpacePizzaScene3D {
   private readonly retroFlameGlows: THREE.Sprite[] = [];
   private readonly shipThrusterLight: THREE.PointLight;
   private readonly shipHeadlight: THREE.SpotLight;
+  private readonly headlightBeamMat: THREE.MeshBasicMaterial;
+  private readonly headlightBeams: THREE.Mesh[] = [];
+  private readonly headlightHalos: THREE.Sprite[] = [];
   private readonly guideLine: THREE.Line;
   private readonly guideRing: THREE.Mesh;
   private readonly guideRingMat: THREE.MeshBasicMaterial;
@@ -250,14 +254,13 @@ export class SpacePizzaScene3D {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
-    );
+    const width = Math.max(container.clientWidth, 320);
+    const height = Math.max(container.clientHeight, 240);
+    const effectiveDpr = this.computeEffectivePixelRatio(width, height);
+    this.renderer.setPixelRatio(effectiveDpr);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    const width = Math.max(container.clientWidth, 320);
-    const height = Math.max(container.clientHeight, 240);
     this.renderer.setSize(width, height);
     container.appendChild(this.renderer.domElement);
 
@@ -270,19 +273,20 @@ export class SpacePizzaScene3D {
     this.camera.position.copy(this.camPos);
 
     // GPU-only HDR Post-Processing Selective Neon Bloom
+    // Half-resolution bloom + 2x MSAA + adaptive pixel budget keeps Ultrawide monitors silky smooth!
     // High threshold (1.55) keeps all matte ceramic-white hulls, pad rims & signs 100% crisp & un-bloomed,
     // while true HDR neon emissives (>2.4) radiate clean colorful halos!
     if (!this.isSoftwareGl) {
       const renderTarget = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType,
-        samples: 4,
+        samples: 2,
       });
       this.composer = new EffectComposer(this.renderer, renderTarget);
-      this.composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.composer.setPixelRatio(effectiveDpr);
       this.composer.setSize(width, height);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
+        new THREE.Vector2(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5))),
         0.54, // crisp selective neon halo strength
         0.42, // tight clean glow spread
         1.55 // high HDR threshold: matte white NEVER blooms, only true emissive neon glows!
@@ -323,9 +327,9 @@ export class SpacePizzaScene3D {
     this.keyLight.shadow.normalBias = 0.025;
     this.scene.add(this.keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.72);
-    rimLight.position.set(-48, 28, -50);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.72);
+    this.rimLight.position.set(-48, 28, -50);
+    this.scene.add(this.rimLight);
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const pizzaSignTex = createPizzaSignTexture(maxAniso);
@@ -408,6 +412,9 @@ export class SpacePizzaScene3D {
     this.retroFlameGlows = shipParts.retroFlameGlows;
     this.shipThrusterLight = shipParts.thrusterLight;
     this.shipHeadlight = shipParts.headlight;
+    this.headlightBeamMat = shipParts.headlightBeamMat;
+    this.headlightBeams = shipParts.headlightBeams;
+    this.headlightHalos = shipParts.headlightHalos;
     this.hotBoxGlowMat = shipParts.hotBoxGlowMat;
 
     this.cockpitDisplay = new CockpitDashDisplay(maxAniso);
@@ -2396,9 +2403,43 @@ export class SpacePizzaScene3D {
       retroFlameGlows.push(retroGlow);
     }
 
-    // 8. Forward Twin Faceted Headlights tucked cleanly onto the tapered nose + Additive Halos
+    // 8. Forward Twin Faceted Headlights tucked cleanly onto the tapered nose + Volumetric Long-Range Beams
     const headlightGeo = new THREE.CylinderGeometry(0.1, 0.1, 0.12, 6);
     headlightGeo.rotateX(Math.PI / 2);
+
+    // Soft longitudinal alpha-fade gradient texture so twin searchlight cones feather cleanly into darkness
+    const beamCanvas = document.createElement('canvas');
+    beamCanvas.width = 4;
+    beamCanvas.height = 128;
+    const beamCtx = beamCanvas.getContext('2d');
+    if (beamCtx) {
+      const grad = beamCtx.createLinearGradient(0, 0, 0, 128);
+      grad.addColorStop(0.0, 'rgba(255, 248, 224, 0.95)');
+      grad.addColorStop(0.18, 'rgba(255, 244, 210, 0.55)');
+      grad.addColorStop(0.55, 'rgba(230, 240, 255, 0.18)');
+      grad.addColorStop(1.0, 'rgba(210, 232, 255, 0.0)');
+      beamCtx.fillStyle = grad;
+      beamCtx.fillRect(0, 0, 4, 128);
+    }
+    const headlightBeamTex = new THREE.CanvasTexture(beamCanvas);
+    headlightBeamTex.colorSpace = THREE.SRGBColorSpace;
+
+    const beamLength = 42;
+    const headlightBeamGeo = new THREE.ConeGeometry(3.2, beamLength, 14, 1, true);
+    headlightBeamGeo.translate(0, -beamLength * 0.5, 0);
+    headlightBeamGeo.rotateX(Math.PI / 2);
+
+    const headlightBeamMat = new THREE.MeshBasicMaterial({
+      map: headlightBeamTex,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const headlightHalos: THREE.Sprite[] = [];
+    const headlightBeams: THREE.Mesh[] = [];
     for (const side of [-0.36, 0.36]) {
       const lamp = new THREE.Mesh(headlightGeo, this.mats.windowGlow);
       lamp.position.set(side, -0.1, -2.06);
@@ -2407,13 +2448,22 @@ export class SpacePizzaScene3D {
       const lampHalo = this.createGlowHalo(0xfff3c4, 0.82, 0.54);
       lampHalo.position.set(side, -0.1, -2.14);
       exteriorGroup.add(lampHalo);
+      headlightHalos.push(lampHalo);
+
+      const beam = new THREE.Mesh(headlightBeamGeo, headlightBeamMat);
+      beam.position.set(side, -0.1, -2.14);
+      beam.rotation.x = -0.03;
+      beam.rotation.y = side > 0 ? -0.035 : 0.035;
+      beam.visible = false;
+      exteriorGroup.add(beam);
+      headlightBeams.push(beam);
     }
 
-    const headlight = new THREE.SpotLight(0xfff1d0, 0, 56, Math.PI * 0.25, 0.52, 1.2);
+    const headlight = new THREE.SpotLight(0xfff5db, 0, 175, Math.PI * 0.25, 0.42, 0.45);
     headlight.position.set(0, 0.08, -2.18);
     headlight.castShadow = false;
     const headlightTarget = new THREE.Object3D();
-    headlightTarget.position.set(0, -4.2, -20);
+    headlightTarget.position.set(0, -1.6, -55);
     group.add(headlightTarget);
     headlight.target = headlightTarget;
     group.add(headlight);
@@ -2498,6 +2548,9 @@ export class SpacePizzaScene3D {
       rearCoreMat,
       retroFlameMat,
       headlightGeo,
+      headlightBeamTex,
+      headlightBeamGeo,
+      headlightBeamMat,
       bellGeo,
       mainFlameGeo,
       mainFlameMat,
@@ -2517,6 +2570,9 @@ export class SpacePizzaScene3D {
       retroFlameGlows,
       thrusterLight,
       headlight,
+      headlightBeamMat,
+      headlightBeams,
+      headlightHalos,
       hotBoxGlowMat,
     };
   }
@@ -4009,13 +4065,59 @@ export class SpacePizzaScene3D {
       safeDt
     );
 
-    const targetHeadlight = shift.nightMode ? 22 : 0;
+    this.rimLight.intensity = THREE.MathUtils.damp(
+      this.rimLight.intensity,
+      shift.nightMode ? 0.04 : 0.72,
+      2.4,
+      safeDt
+    );
+
+    this.scene.environmentIntensity = THREE.MathUtils.damp(
+      this.scene.environmentIntensity,
+      shift.nightMode ? 0.015 : 0.24,
+      2.4,
+      safeDt
+    );
+
+    this.fog.density = THREE.MathUtils.damp(
+      this.fog.density,
+      shift.nightMode ? 0.0046 : 0.0024,
+      2.4,
+      safeDt
+    );
+
+    const targetHeadlight = shift.nightMode ? 56 : 0;
     this.shipHeadlight.intensity = THREE.MathUtils.damp(
       this.shipHeadlight.intensity,
       targetHeadlight,
       3.5,
       safeDt
     );
+
+    const targetBeamOpacity = shift.nightMode ? 0.24 : 0;
+    this.headlightBeamMat.opacity = THREE.MathUtils.damp(
+      this.headlightBeamMat.opacity,
+      targetBeamOpacity,
+      3.5,
+      safeDt
+    );
+    const beamVisible = this.headlightBeamMat.opacity > 0.004;
+    for (const beam of this.headlightBeams) {
+      beam.visible = beamVisible;
+    }
+
+    const targetHaloScale = shift.nightMode ? 1.85 : 0.82;
+    const targetHaloOpacity = shift.nightMode ? 0.94 : 0.54;
+    for (const halo of this.headlightHalos) {
+      const nextScale = THREE.MathUtils.damp(halo.scale.x, targetHaloScale, 3.5, safeDt);
+      halo.scale.set(nextScale, nextScale, 1);
+      (halo.material as THREE.SpriteMaterial).opacity = THREE.MathUtils.damp(
+        (halo.material as THREE.SpriteMaterial).opacity,
+        targetHaloOpacity,
+        3.5,
+        safeDt
+      );
+    }
 
     // 2. Update vertical landing alignment laser & octagonal projected reticle
     const padBelow = ship.padDirectlyBelowId
@@ -4534,17 +4636,32 @@ export class SpacePizzaScene3D {
     }
   }
 
+  private computeEffectivePixelRatio(width: number, height: number): number {
+    if (this.isSoftwareGl) return 1;
+    // Cap total shaded pixels (~2.6 MP) so Ultrawide / 4K HiDPI displays stay smooth and crisp
+    const MAX_RENDER_PIXELS = 2_600_000;
+    const rawDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const budgetDpr = Math.sqrt(MAX_RENDER_PIXELS / Math.max(1, width * height));
+    return Math.max(0.85, Math.min(rawDpr, budgetDpr));
+  }
+
   public resize(width: number, height: number): void {
     const w = Math.max(width, 1);
     const h = Math.max(height, 1);
+    const effectiveDpr = this.computeEffectivePixelRatio(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(effectiveDpr);
     this.renderer.setSize(w, h);
     if (this.composer) {
+      this.composer.setPixelRatio(effectiveDpr);
       this.composer.setSize(w, h);
     }
     if (this.bloomPass) {
-      this.bloomPass.resolution.set(w, h);
+      this.bloomPass.resolution.set(
+        Math.max(1, Math.floor(w * 0.5)),
+        Math.max(1, Math.floor(h * 0.5))
+      );
     }
   }
 

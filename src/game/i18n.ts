@@ -82,22 +82,27 @@ const SHIFT_EN_TITLES: Record<ShiftConfig['id'], { title: string; short: string;
   standard: {
     title: 'Standard Orbit',
     short: 'Orbit',
-    summary: 'Balanced gravity, fuel management (Fuel Station TANK), and calm orbital traffic.',
+    summary: 'Balanced gravity, active fuel station (TANK), and steady orbital traffic.',
   },
   lunar: {
     title: 'Lunar Low-G',
     short: 'Lunar',
-    summary: 'Low gravity and VIP double deliveries across the sector.',
+    summary: 'Lunar low gravity (68%): your ship floats more lightly and glides farther. VIP double orders and fragile calzones are now active!',
   },
   storm: {
     title: 'Solar Wind Storm',
     short: 'Storm',
-    summary: 'Periodic solar wind gusts push your ship sideways while P2 & P5 gently drift.',
+    summary: 'Watch out for solar wind! Periodic gusts push your flight path sideways — counter-steer with your familiar flight controls.',
   },
   night: {
     title: 'Night Shift & Heavy-G',
     short: 'Night',
-    summary: 'Stronger gravity, darkened sector with onboard headlights, and glowing meteors.',
+    summary: 'Darkness & Heavy-G! The sector is darkened (onboard headlights active), heavier gravity (118%), and glowing meteors cross the orbit!',
+  },
+  drift: {
+    title: 'Drifting Platforms',
+    short: 'Drift',
+    summary: 'Watch out for moving platforms! P2 (Satellite Alpha) rises & falls and P5 (Radio Tower) slides sideways — magnetic clamps lock you steadily on touchdown!',
   },
 };
 
@@ -291,8 +296,12 @@ export const UI_COPY = {
     fuelActiveBadge: 'TANKSTELLE AKTIV',
     windBadge: 'SONNENWIND-BÖEN',
     meteorsBadge: 'METEORITEN & NACHT',
+    movingPadsBadge: 'BEWEGLICHE PLATTFORMEN',
     pitStopTag: 'BOXENSTOPP',
     menuEsc: 'MENÜ [ESC]',
+    shiftBriefingLabel: 'NEU IN DIESER SCHICHT',
+    startShiftLabel: 'START-SCHICHT',
+    shiftChoices: ['1 ORBIT', '2 MOND', '3 STURM', '4 NACHT', '5 DRIFT'] as readonly string[],
     chooseModule: 'MODUL WÄHLEN',
     installCta: '▶ EINBAUEN',
     // Game Over overlay
@@ -416,8 +425,12 @@ export const UI_COPY = {
     fuelActiveBadge: 'FUEL STATION ACTIVE',
     windBadge: 'SOLAR WIND GUSTS',
     meteorsBadge: 'METEORS & NIGHT',
+    movingPadsBadge: 'MOVING PLATFORMS',
     pitStopTag: 'PIT STOP',
     menuEsc: 'MENU [ESC]',
+    shiftBriefingLabel: 'NEW IN THIS SHIFT',
+    startShiftLabel: 'START SHIFT',
+    shiftChoices: ['1 ORBIT', '2 LUNAR', '3 STORM', '4 NIGHT', '5 DRIFT'] as readonly string[],
     chooseModule: 'CHOOSE MODULE',
     installCta: '▶ INSTALL',
     // Game Over overlay

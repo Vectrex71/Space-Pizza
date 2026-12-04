@@ -45,6 +45,7 @@ import {
   buildHudSnapshot,
   createInitialWorld,
   resetRun,
+  setPreviewShift,
   stepWorld,
 } from './game/physics';
 import { SpacePizzaScene3D } from './game/scene3d';
@@ -425,6 +426,7 @@ function SpacePizzaDesktopGame({
     playing: boolean;
   }>({ ready: false, enabled: true, playing: false });
   const [playerGender, setPlayerGender] = useState<PlayerGender>(() => loadPlayerGender());
+  const [startShiftIndex, setStartShiftIndex] = useState<number>(0);
   const [webglLost, setWebglLost] = useState(false);
 
   const handleSelectPlayerGender = useCallback(
@@ -435,6 +437,12 @@ function SpacePizzaDesktopGame({
     },
     []
   );
+
+  const handleSelectStartShift = useCallback((idx: number) => {
+    setStartShiftIndex(idx);
+    setPreviewShift(worldRef.current, idx);
+    setHud(buildHudSnapshot(worldRef.current));
+  }, []);
   const [highscores, setHighscores] = useState<HighscoreEntry[]>(() => loadHighscores());
   const [hud, setHud] = useState<HudSnapshot>(() => buildHudSnapshot(worldRef.current));
 
@@ -481,19 +489,19 @@ function SpacePizzaDesktopGame({
   const handleStartOrReset = useCallback(() => {
     musicRef.current?.setMode('game');
     unlockAudio();
-    resetRun(worldRef.current, true);
+    resetRun(worldRef.current, true, startShiftIndex);
     audioRef.current?.playPickupChime();
     setHud(buildHudSnapshot(worldRef.current));
-  }, [unlockAudio]);
+  }, [startShiftIndex, unlockAudio]);
 
   const handleReturnToMenu = useCallback(() => {
     inputRef.current = { ...INITIAL_INPUT };
     lookDownRef.current = false;
     setLookDownActive(false);
-    resetRun(worldRef.current, false);
+    resetRun(worldRef.current, false, startShiftIndex);
     musicRef.current?.setMode('menu');
     setHud(buildHudSnapshot(worldRef.current));
-  }, []);
+  }, [startShiftIndex]);
 
   const handleTogglePause = useCallback(() => {
     const w = worldRef.current;
@@ -788,6 +796,7 @@ function SpacePizzaDesktopGame({
     let frameId = 0;
     let lastTime = performance.now();
     let lastHudSync = 0;
+    let lastRadarSync = 0;
 
     // Software WebGL frame pacing via WebGL2 sync fence
     const afterDraw = (cb: () => void) => {
@@ -888,8 +897,9 @@ function SpacePizzaDesktopGame({
       // Render 3D viewport (chase, panoramic crane-cab cockpit, or dramatic crash pull-back)
       scene3d.syncAndRender(world, dt, cameraModeRef.current, lookDownRef.current);
 
-      // Render top-down orbital radar
-      if (canvas2DRef.current) {
+      // Render top-down orbital radar (throttled to ~30Hz to save CPU/GPU work on high-refresh Ultrawides)
+      if (canvas2DRef.current && now - lastRadarSync >= 33) {
+        lastRadarSync = now;
         renderView2D(canvas2DRef.current, world, true);
       }
 
@@ -1498,6 +1508,8 @@ function SpacePizzaDesktopGame({
           highscores={highscores}
           playerGender={playerGender}
           onSelectPlayerGender={handleSelectPlayerGender}
+          startShiftIndex={startShiftIndex}
+          onSelectStartShift={handleSelectStartShift}
           lang={lang}
           onChangeLanguage={handleChangeLanguage}
           onStart={handleStartOrReset}

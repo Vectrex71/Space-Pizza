@@ -56,6 +56,8 @@ export interface PlatformDef {
   moveAmp?: number;
   moveSpeed?: number;
   movePhase?: number;
+  vx?: number;
+  vy?: number;
   accentColor: string;
 }
 
@@ -324,6 +326,7 @@ export interface WorldState {
   goodies: GoodieState[];
   order: PizzaOrder;
   shift: ShiftConfig;
+  startShiftOffset: number;
   garage: GarageState;
   upgrades: ShipUpgrades;
   pendingUpgrades: UpgradeOption[];

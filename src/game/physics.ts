@@ -88,10 +88,11 @@ const WRECK_DURATION_SEC = 1.9;
 
 let nextBannerId = 1;
 
-export function createInitialWorld(autoGear = true): WorldState {
+export function createInitialWorld(autoGear = true, startShiftOffset = 0): WorldState {
   const platforms = createInitialPlatforms();
   const startPad = getPlatformById(1, platforms);
-  const initialShift = getShiftForDeliveries(0);
+  const clampedOffset = Math.max(0, Math.min(4, Math.floor(startShiftOffset)));
+  const initialShift = getShiftForDeliveries(0, clampedOffset);
   return {
     phase: 'title',
     elapsed: 0,
@@ -131,6 +132,7 @@ export function createInitialWorld(autoGear = true): WorldState {
     goodies: createInitialGoodies(),
     order: createPizzaOrder(1, 1, 0, 0, 0, true, platforms),
     shift: initialShift,
+    startShiftOffset: clampedOffset,
     garage: {
       status: 'none',
       readyAtShiftIndex: 0,
@@ -171,23 +173,47 @@ export function createInitialWorld(autoGear = true): WorldState {
   };
 }
 
-export function resetRun(world: WorldState, startImmediately = true): void {
-  const fresh = createInitialWorld(world.autoGear);
+export function setPreviewShift(world: WorldState, startShiftOffset: number): void {
+  const clamped = Math.max(0, Math.min(4, Math.floor(startShiftOffset)));
+  world.startShiftOffset = clamped;
+  world.shift = getShiftForDeliveries(0, clamped);
+}
+
+export function resetRun(
+  world: WorldState,
+  startImmediately = true,
+  startShiftOffset = world.startShiftOffset
+): void {
+  const fresh = createInitialWorld(world.autoGear, startShiftOffset);
   Object.assign(world, fresh);
   world.phase = startImmediately ? 'playing' : 'title';
   if (startImmediately) {
     const target = getPlatformById(world.order.targetPadId, world.platforms);
+    const shiftEn = getShiftDisplay(world.shift, 'en');
+    const isSpecialStart = world.startShiftOffset > 0;
     world.banner = {
       id: nextBannerId++,
-      title: `Bestellung #1: ${world.order.pizzaName}`,
-      detail: `Abflug von BASE nach ${target.code} (${target.name})`,
-      bonusText: `${world.order.timeLimit}s Lieferzeit`,
-      titleEn: `Order #1: ${getOrderPizzaName(world.order.pizzaName, 'en')}`,
-      detailEn: `Depart BASE for ${target.code} (${getPlatformName(target, 'en')})`,
-      bonusTextEn: `${world.order.timeLimit}s delivery window`,
-      kind: 'pickup',
+      title: isSpecialStart
+        ? `${world.shift.name} · Bestellung #1`
+        : `Bestellung #1: ${world.order.pizzaName}`,
+      detail: isSpecialStart
+        ? world.shift.summary
+        : `Abflug von BASE nach ${target.code} (${target.name})`,
+      bonusText: isSpecialStart
+        ? `Ziel: ${target.code} · ${world.order.timeLimit}s`
+        : `${world.order.timeLimit}s Lieferzeit`,
+      titleEn: isSpecialStart
+        ? `${shiftEn.name} · Order #1`
+        : `Order #1: ${getOrderPizzaName(world.order.pizzaName, 'en')}`,
+      detailEn: isSpecialStart
+        ? shiftEn.summary
+        : `Depart BASE for ${target.code} (${getPlatformName(target, 'en')})`,
+      bonusTextEn: isSpecialStart
+        ? `Target: ${target.code} · ${world.order.timeLimit}s`
+        : `${world.order.timeLimit}s delivery window`,
+      kind: isSpecialStart ? 'warning' : 'pickup',
       portrait: PORTRAITS.koch,
-      expiresAt: world.elapsed + 4.2,
+      expiresAt: world.elapsed + (isSpecialStart ? 5.6 : 4.2),
     };
   }
 }
@@ -213,8 +239,7 @@ export function applyUpgradeAndResume(
   const nextPadId =
     world.order.phase === 'pickup' ? world.order.pickupPadId : world.order.targetPadId;
   const nextPad = getPlatformById(nextPadId, world.platforms);
-  const nextPadNameEn = getPlatformName(nextPad, 'en');
-  const shiftEn = getShiftDisplay(world.shift, 'en').name;
+  const shiftEn = getShiftDisplay(world.shift, 'en');
   const partReadyNote = world.garage.status === 'ready';
   world.banner = {
     id: nextBannerId++,
@@ -222,31 +247,23 @@ export function applyUpgradeAndResume(
       ? `${world.shift.name} · Ersatzteil in GAR da!`
       : `${world.shift.name} aktiv!`,
     detail: partReadyNote
-      ? `Dein Ersatzteil ist eingetroffen — ab zur Orbital-Garage (GAR)!`
-      : world.order.phase === 'pickup'
-        ? `Nächste Order: Abholung bei ${nextPad.code} (${nextPad.name})`
-        : `Nächste Order: Direkt nach ${nextPad.code} (${nextPad.name})`,
+      ? `Ersatzteil in GAR bereit! ${world.shift.summary}`
+      : world.shift.summary,
     bonusText: partReadyNote
       ? 'Reparatur 100% bereit'
-      : world.shift.fuelEnabled
-        ? 'Tank voll · 100%'
-        : 'Upgrade installiert',
+      : `Nächste Order: ${nextPad.code} · Tank 100%`,
     titleEn: partReadyNote
-      ? `${shiftEn} · Spare part ready at GAR!`
-      : `${shiftEn} active!`,
+      ? `${shiftEn.name} · Spare part ready at GAR!`
+      : `${shiftEn.name} active!`,
     detailEn: partReadyNote
-      ? `Your spare part arrived — head to Orbital Garage (GAR)!`
-      : world.order.phase === 'pickup'
-        ? `Next order: Pickup at ${nextPad.code} (${nextPadNameEn})`
-        : `Next order: Direct to ${nextPad.code} (${nextPadNameEn})`,
+      ? `Spare part ready at GAR! ${shiftEn.summary}`
+      : shiftEn.summary,
     bonusTextEn: partReadyNote
       ? '100% repair ready'
-      : world.shift.fuelEnabled
-        ? 'Fuel full · 100%'
-        : 'Upgrade installed',
-    kind: 'delivery',
+      : `Next order: ${nextPad.code} · Fuel 100%`,
+    kind: world.shift.windEnabled || world.shift.nightMode ? 'warning' : 'delivery',
     portrait: partReadyNote ? PORTRAITS.mechaniker : PORTRAITS.koch,
-    expiresAt: world.elapsed + 5.2,
+    expiresAt: world.elapsed + 6.0,
   };
 }
 
@@ -276,10 +293,15 @@ function updatePlatforms(world: WorldState, dt: number): void {
       p.y += (p.baseY - p.y) * blend;
     }
 
+    const dx = p.x - prevX;
+    const dy = p.y - prevY;
+    p.vx = dt > 0 ? dx / dt : 0;
+    p.vy = dt > 0 ? dy / dt : 0;
+
     // Carry landed ship smoothly along with the moving platform deck
     if (world.ship.landedPadId === p.id) {
-      world.ship.x += p.x - prevX;
-      world.ship.y += p.y - prevY;
+      world.ship.x += dx;
+      world.ship.y += dy;
     }
   }
 }
@@ -300,11 +322,11 @@ function updateWind(world: WorldState, dt: number): void {
   let targetWind = 0;
   if (phase < 0.54) {
     const envelope = Math.sin((phase / 0.54) * Math.PI);
-    targetWind = dir * envelope * 2.65;
+    targetWind = dir * envelope * 2.35;
   }
-  world.windX += (targetWind - world.windX) * Math.min(1, dt * 4.2);
+  world.windX += (targetWind - world.windX) * Math.min(1, dt * 3.8);
   world.windZ = 0;
-  world.windGustActive = Math.abs(world.windX) > 0.65;
+  world.windGustActive = Math.abs(world.windX) > 0.55;
 }
 
 function updateMeteors(world: WorldState, dt: number): void {
@@ -809,16 +831,17 @@ export function stepWorld(
   const hullResist = Math.pow(0.75, world.upgrades.reinforcedHull);
   const fuelBurnMult = Math.pow(0.75, world.upgrades.fuelSaver);
 
-  const gravity = (5.3 + world.difficulty * 1.45) * world.shift.gravityMult;
-  const liftPower = (11.4 + world.difficulty * 1.5) * brakeMult;
+  // Consistent crisp flight controls across all shifts (no hidden sluggishness or icy drift!)
+  const gravity = 5.4 * world.shift.gravityMult;
+  const liftPower = 11.6 * brakeMult;
   const downPower = 5.4 * brakeMult;
-  const horizPower = (10.6 + world.difficulty * 1.1) * brakeMult;
+  const horizPower = 10.8 * brakeMult;
   const turnAccel = 4.6;
-  const linearDrag = Math.max(0.05, (0.16 - world.difficulty * 0.055) * world.shift.dragMult);
+  const linearDrag = 0.16 * world.shift.dragMult;
   const yawDrag = 4.4;
 
-  const spoolUpRate = 7.5;
-  const spoolDownRate = Math.max(2.1, 3.1 - world.difficulty * 0.65);
+  const spoolUpRate = 7.8;
+  const spoolDownRate = 3.2;
 
   const fuelRescueLock =
     world.fuelRescue.stage === 'approaching' ||
@@ -945,11 +968,12 @@ export function stepWorld(
 
     // Liftoff only when player actively applies upward thrust (and has fuel if fuel active)
     if (liftCmd > 0.1 && ship.liftSpool > 0.35) {
+      const padVy = pad.vy ?? 0;
       ship.landedPadId = null;
       ship.refueling = false;
       world.garage.visitedThisLanding = false;
-      ship.vy = boostCmd > 0.5 ? 3.2 : 2.2;
-      ship.y += 0.18;
+      ship.vy = Math.max(0, padVy) + (boostCmd > 0.5 ? 3.2 : 2.3);
+      ship.y = pad.y + SHIP_DECK_OFFSET_Y + 0.24;
       if (!world.order.timerStarted && world.order.phase === 'deliver') {
         world.order.timerStarted = true;
       }
@@ -1134,7 +1158,7 @@ export function stepWorld(
             );
             const isShiftMilestone = world.deliveries % 5 === 0;
             if (isShiftMilestone) {
-              const nextShift = getShiftForDeliveries(world.deliveries);
+              const nextShift = getShiftForDeliveries(world.deliveries, world.startShiftOffset);
               world.shift = nextShift;
               // Next day / shift started: any spare part ordered at the Garage has now arrived!
               if (
@@ -1321,11 +1345,14 @@ export function stepWorld(
     const fwdZ = -Math.cos(ship.yaw);
 
     // Apply horizontal thrust + Shift turbo afterburner + solar wind gust
+    // Fade wind smoothly inside landing approach zone so touchdowns stay buttery-smooth and never hop!
+    const windLandingFade =
+      padBelow && minAlt < 2.8 ? Math.max(0, Math.min(1, (minAlt - 0.6) / 2.2)) : 1;
     const boostForwardThrust = ship.boostSpool * 12.2 * brakeMult;
     const netHorizThrust =
       (ship.forwardSpool - ship.reverseSpool) * horizPower + boostForwardThrust;
-    ship.vx += (fwdX * netHorizThrust + world.windX) * dt;
-    ship.vz += (fwdZ * netHorizThrust + world.windZ) * dt;
+    ship.vx += (fwdX * netHorizThrust + world.windX * windLandingFade) * dt;
+    ship.vz += (fwdZ * netHorizThrust + world.windZ * windLandingFade) * dt;
 
     // Upper altitude ceiling: smooth progressive thrust fade & vertical braking (no hard invisible bounce!)
     const b = world.bounds;
@@ -1510,19 +1537,23 @@ export function stepWorld(
       }
     }
 
-    // Platform collision & forgiving magnetic landing check
+    // Platform collision & forgiving magnetic landing check (uses relative velocity for moving pads)
     for (const p of world.platforms) {
       const hDist = Math.hypot(ship.x - p.x, ship.z - p.z);
+      const padVx = p.vx ?? 0;
+      const padVy = p.vy ?? 0;
       const deckY = p.y + SHIP_DECK_OFFSET_Y;
+      const prevDeckY = p.y - padVy * dt + SHIP_DECK_OFFSET_Y;
+      const relVy = ship.vy - padVy;
 
       if (
         hDist <= p.radius + 0.45 &&
-        prevY >= deckY - 1.15 &&
-        ship.y <= deckY + 0.14 &&
-        ship.vy <= 1.1
+        prevY >= prevDeckY - 1.15 &&
+        ship.y <= deckY + 0.2 &&
+        relVy <= 1.8
       ) {
-        const impactVy = Math.abs(Math.min(0, ship.vy));
-        const impactH = Math.hypot(ship.vx, ship.vz);
+        const impactVy = Math.abs(Math.min(0, relVy));
+        const impactH = Math.hypot(ship.vx - padVx, ship.vz);
 
         ship.gearDeployed = true;
 
@@ -1574,8 +1605,8 @@ export function stepWorld(
           const rawDmg = Math.min(18, Math.max(6, Math.round(6 + excess)));
           const damage = Math.max(4, Math.round(rawDmg * hullResist));
 
-          ship.y = deckY + 0.14;
-          ship.vy = Math.max(1.2, Math.min(2.4, impactVy * 0.22));
+          ship.y = deckY + 0.18;
+          ship.vy = Math.max(0, padVy) + Math.max(1.2, Math.min(2.4, impactVy * 0.22));
           ship.vx *= 0.18;
           ship.vz *= 0.18;
           ship.forwardSpool *= 0.15;

@@ -1,5 +1,5 @@
 export interface ShiftConfig {
-  id: 'standard' | 'lunar' | 'storm' | 'night';
+  id: 'standard' | 'lunar' | 'storm' | 'night' | 'drift';
   index: number;
   name: string;
   shortName: string;
@@ -61,9 +61,9 @@ export const SHIFT_ROTATION: ShiftConfig[] = [
     index: 2,
     name: 'Schicht 2 · Mond-Schwerelosigkeit',
     shortName: 'S2 · Mond',
-    summary: 'Geringe Gravitation und VIP-Doppelbestellungen im Sektor.',
-    gravityMult: 0.64,
-    dragMult: 0.72,
+    summary: 'Achtung Mond-Gravitation (68%): Dein Schiff schwebt leichter und gleitet sanft weiter. Ab jetzt gibt es VIP-Doppelbestellungen und fragile Calzones!',
+    gravityMult: 0.68,
+    dragMult: 0.85,
     fuelEnabled: true,
     movingPads: false,
     windEnabled: false,
@@ -85,11 +85,11 @@ export const SHIFT_ROTATION: ShiftConfig[] = [
     index: 3,
     name: 'Schicht 3 · Sonnenwind-Sturm',
     shortName: 'S3 · Sturm',
-    summary: 'Periodische Sonnenwind-Böen schieben dein Schiff seitlich ab, während P2 & P5 sanft auf- und abgleiten.',
-    gravityMult: 0.95,
-    dragMult: 0.92,
+    summary: 'Vorsicht vor dem Sonnenwind! Periodische Böen drücken deine Flugbahn seitlich ab – halte mit der gewohnten Steuerung aktiv dagegen.',
+    gravityMult: 1.0,
+    dragMult: 1.0,
     fuelEnabled: true,
-    movingPads: true,
+    movingPads: false,
     windEnabled: true,
     nightMode: false,
     meteorsEnabled: false,
@@ -109,24 +109,48 @@ export const SHIFT_ROTATION: ShiftConfig[] = [
     index: 4,
     name: 'Schicht 4 · Nachtschicht & Schwerlast',
     shortName: 'S4 · Nacht',
-    summary: 'Stärkere Gravitation, abgedunkelter Sektor mit Bord-Scheinwerfern und glühende Meteoriten.',
-    gravityMult: 1.24,
-    dragMult: 1.05,
+    summary: 'Achtung Dunkelheit & Schwer-G! Der Sektor ist abgedunkelt (Bord-Scheinwerfer aktiv), stärkere Gravitation (118%) und glühende Meteoriten kreuzen den Orbit!',
+    gravityMult: 1.18,
+    dragMult: 1.0,
     fuelEnabled: true,
-    movingPads: true,
+    movingPads: false,
     windEnabled: false,
     nightMode: true,
     meteorsEnabled: true,
-    skyZenith: 0x040812,
-    skyHorizon: 0x0d2633,
-    skyAbyss: 0x02040a,
-    skyNebula: 0x133c44,
-    fogColor: 0x081721,
-    keyLightColor: 0x93d5ff,
-    keyLightIntensity: 0.68,
-    hemiSky: 0x47829e,
-    hemiGround: 0x0a131c,
-    hemiIntensity: 0.38,
+    skyZenith: 0x000103,
+    skyHorizon: 0x01040a,
+    skyAbyss: 0x000001,
+    skyNebula: 0x030710,
+    fogColor: 0x010206,
+    keyLightColor: 0x6ea8e0,
+    keyLightIntensity: 0.08,
+    hemiSky: 0x1b344b,
+    hemiGround: 0x020408,
+    hemiIntensity: 0.05,
+  },
+  {
+    id: 'drift',
+    index: 5,
+    name: 'Schicht 5 · Drift-Plattformen',
+    shortName: 'S5 · Drift',
+    summary: 'Achtung bewegliche Plattformen! P2 (Satellit Alpha) hebt & senkt sich und P5 (Funk-Turm) gleitet seitwärts – Magnetklemmen halten dich beim Aufsetzen stabil!',
+    gravityMult: 1.0,
+    dragMult: 1.0,
+    fuelEnabled: true,
+    movingPads: true,
+    windEnabled: false,
+    nightMode: false,
+    meteorsEnabled: false,
+    skyZenith: 0x05141c,
+    skyHorizon: 0x0f3242,
+    skyAbyss: 0x030c12,
+    skyNebula: 0x164a54,
+    fogColor: 0x0a222e,
+    keyLightColor: 0xe6fff7,
+    keyLightIntensity: 1.38,
+    hemiSky: 0x7be0d6,
+    hemiGround: 0x102830,
+    hemiIntensity: 0.65,
   },
 ];
 
@@ -157,13 +181,16 @@ export const UPGRADE_CATALOG: UpgradeOption[] = [
   },
 ];
 
-export function getShiftForDeliveries(deliveries: number): ShiftConfig {
-  const shiftNumber = Math.floor(deliveries / 5);
+export function getShiftForDeliveries(
+  deliveries: number,
+  startShiftOffset = 0
+): ShiftConfig {
+  const shiftNumber = Math.floor(deliveries / 5) + Math.max(0, startShiftOffset);
   const base = SHIFT_ROTATION[shiftNumber % SHIFT_ROTATION.length];
   if (shiftNumber < SHIFT_ROTATION.length) {
     return base;
   }
-  // Beyond Pizza 20, keep rotating shifts with escalated shift number & fuel/moving pads active
+  // Beyond Shift 5 (25+ pizzas), rotate all shifts with moving platforms & meteors escalated
   return {
     ...base,
     index: shiftNumber + 1,

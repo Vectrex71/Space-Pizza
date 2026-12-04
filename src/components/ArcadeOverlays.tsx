@@ -7,6 +7,7 @@ import {
   Home,
   ListOrdered,
   Moon,
+  Move,
   Play,
   RotateCcw,
   ShieldAlert,
@@ -88,6 +89,8 @@ interface TitleOverlayProps {
   highscores: HighscoreEntry[];
   playerGender: PlayerGender;
   onSelectPlayerGender: (gender: PlayerGender) => void;
+  startShiftIndex: number;
+  onSelectStartShift: (idx: number) => void;
   lang: Language;
   onChangeLanguage: (lang: Language) => void;
   onStart: () => void;
@@ -230,27 +233,69 @@ export function ArcadeTop100Modal({
 }
 
 export function ArcadeTitleOverlay({
+  hud,
   highscores,
   playerGender,
   onSelectPlayerGender,
+  startShiftIndex,
+  onSelectStartShift,
   lang,
   onChangeLanguage,
   onStart,
 }: TitleOverlayProps) {
   const t = UI_COPY[lang];
   const [showTop100, setShowTop100] = useState(false);
+  const activeShiftInfo = getShiftDisplay(hud.shift, lang);
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col justify-between bg-gradient-to-b from-[#050812]/80 via-transparent to-[#050812]/90 p-4 sm:p-6">
       {/* TOP BAR: Extruded Arcade Cabinet Marquee (left) + Flag Toggle & Glowing Hall of Fame Bezel (right) */}
       <div className="flex flex-col items-start justify-between gap-4 sm:flex-row">
-        <div className="select-none">
+        <div className="flex flex-col items-start gap-2.5 select-none">
           <img
             src="/SpacePizzaLogo.png"
             alt="Space Pizza"
             draggable={false}
             className="pointer-events-none h-auto w-72 max-w-[80vw] object-contain drop-shadow-[0_6px_18px_rgba(0,0,0,0.65)] sm:w-[430px] md:w-[510px]"
           />
+
+          {/* Compact Start-Shift Selector (lets players jump straight into Lunar / Storm / Dark Night Shift!) */}
+          <div className="border border-white/15 bg-[#060b16]/88 px-2.5 py-2 shadow-[0_6px_18px_rgba(0,0,0,0.55)]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono-tabular mr-1 text-[10px] font-extrabold tracking-[0.16em] text-slate-400">
+                {t.startShiftLabel}:
+              </span>
+              {t.shiftChoices.map((label, idx) => {
+                const active = startShiftIndex === idx;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => onSelectStartShift(idx)}
+                    aria-pressed={active}
+                    className={`font-mono-tabular border px-2 py-1 text-[10px] font-black tracking-wider transition cursor-pointer ${
+                      active
+                        ? idx === 4
+                          ? 'border-emerald-400 bg-emerald-500/25 text-emerald-200 shadow-[0_0_10px_rgba(52,211,153,0.4)]'
+                          : idx === 3
+                            ? 'border-sky-400 bg-sky-500/25 text-sky-200 shadow-[0_0_10px_rgba(56,189,248,0.4)]'
+                            : idx === 2
+                              ? 'border-orange-400 bg-orange-500/25 text-orange-200 shadow-[0_0_10px_rgba(251,146,60,0.4)]'
+                              : 'border-amber-400 bg-amber-500/25 text-amber-200 shadow-[0_0_10px_rgba(251,191,36,0.35)]'
+                        : 'border-slate-700/90 bg-[#080f1f] text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            {startShiftIndex > 0 && (
+              <p className="mt-1.5 max-w-[430px] text-[11px] leading-snug text-amber-100/90">
+                {activeShiftInfo.summary}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Top-Right Column: PWA Install + Instant DE/EN Flag Switch + Hall of Fame Bezel */}
@@ -472,7 +517,7 @@ export function ArcadeUpgradeOverlay({
   const t = UI_COPY[lang];
   const shiftInfo = getShiftDisplay(hud.shift, lang);
 
-  const shiftBadges: { label: string; tone: string; icon: 'grav' | 'fuel' | 'wind' | 'night' }[] = [
+  const shiftBadges: { label: string; tone: string; icon: 'grav' | 'fuel' | 'wind' | 'night' | 'moving' }[] = [
     {
       label: `${t.gravityBadge} ${Math.round(hud.shift.gravityMult * 100)}%`,
       tone: 'border-sky-400/60 bg-sky-950/80 text-sky-200',
@@ -484,6 +529,13 @@ export function ArcadeUpgradeOverlay({
       label: t.fuelActiveBadge,
       tone: 'border-sky-400/65 bg-sky-950/80 text-sky-200',
       icon: 'fuel',
+    });
+  }
+  if (hud.shift.movingPads) {
+    shiftBadges.push({
+      label: t.movingPadsBadge,
+      tone: 'border-emerald-400/65 bg-emerald-950/80 text-emerald-200',
+      icon: 'moving',
     });
   }
   if (hud.shift.windEnabled) {
@@ -560,6 +612,7 @@ export function ArcadeUpgradeOverlay({
                     >
                       {b.icon === 'grav' && <Moon className="h-3 w-3" />}
                       {b.icon === 'fuel' && <Fuel className="h-3 w-3" />}
+                      {b.icon === 'moving' && <Move className="h-3 w-3" />}
                       {b.icon === 'wind' && <Wind className="h-3 w-3" />}
                       {b.icon === 'night' && <Flame className="h-3 w-3" />}
                       {b.label}
@@ -584,8 +637,36 @@ export function ArcadeUpgradeOverlay({
           </div>
         </div>
 
-        {/* 3 Illustrated Upgrade Module Cards */}
+        {/* Clear Level-to-Level Shift Briefing + 3 Illustrated Upgrade Module Cards */}
         <div className="p-4 sm:p-5">
+          <div
+            className={`mb-4 flex items-start gap-3 border-l-4 px-3.5 py-2.5 ${
+              hud.shift.windEnabled
+                ? 'border-orange-400 bg-orange-950/35 text-orange-100'
+                : hud.shift.nightMode
+                  ? 'border-sky-400 bg-sky-950/40 text-sky-100'
+                  : 'border-amber-400 bg-amber-950/30 text-amber-100'
+            }`}
+          >
+            <div className="mt-0.5 shrink-0">
+              {hud.shift.windEnabled ? (
+                <Wind className="h-5 w-5 text-orange-300" />
+              ) : hud.shift.nightMode ? (
+                <Flame className="h-5 w-5 text-sky-300" />
+              ) : (
+                <Moon className="h-5 w-5 text-amber-300" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="font-mono-tabular text-[10px] font-black tracking-[0.2em] opacity-85">
+                {t.shiftBriefingLabel}
+              </div>
+              <p className="mt-0.5 text-xs font-semibold leading-relaxed sm:text-sm">
+                {shiftInfo.summary}
+              </p>
+            </div>
+          </div>
+
           <div className="font-display text-xs font-black tracking-[0.2em] text-amber-300 sm:text-sm">
             {t.chooseModule}
           </div>

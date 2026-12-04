@@ -546,20 +546,9 @@ export function createPizzaOrder(
       ? 'Familien-Calzone (Fragil)'
       : baseName;
 
-  // Choose pickup pad
-  let pickupPadId = 1;
-  let phase: 'pickup' | 'deliver' = 'pickup';
-  if (currentPadId === 1) {
-    pickupPadId = 1;
-    phase = 'deliver';
-  } else {
-    const otherPads = servicePads.filter((p) => p.id !== currentPadId);
-    pickupPadId =
-      Math.random() < 0.55
-        ? 1
-        : otherPads[Math.floor(Math.random() * otherPads.length)].id;
-    phase = 'pickup';
-  }
+  // Pizza pickup is ALWAYS at BASE (Pizzeria, id 1) — never at a customer's house!
+  const pickupPadId = 1;
+  const phase: 'pickup' | 'deliver' = currentPadId === 1 ? 'deliver' : 'pickup';
 
   const pickup = getPlatformById(pickupPadId, platformsList);
   // Never deliver to the pickup pad or any platform that was just delivered to in the previous order
